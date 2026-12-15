@@ -20,6 +20,9 @@ pytestmark = pytest.mark.unit
 @pytest.fixture(autouse=True)
 def isolated_photos_and_calibration(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    # The gallery combines both roots. Unrelated experiment photos can otherwise
+    # push this test's unrecorded photo off the first page.
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
     # Other tests leave a current calibration in conftest's shared folder.
     monkeypatch.setenv("NPEC_RIG_CALIBRATION_DIR", str(tmp_path / "calibration"))
 
@@ -384,10 +387,11 @@ def test_older_photos_are_left_for_on_demand_unless_their_experiment_is_running(
     database.stop_experiment(stopped["id"], now="2026-10-20T08:00:00+00:00")
     running = _experiment()
     _photo("2026-10-21T06:30:00+00:00", running)  # before the start, but its experiment runs
+    _photo("2026-10-21T07:00:00+00:00", running)  # exact boundary, eligible once
     _photo("2026-10-21T07:30:00+00:00")  # taken since the reader started
 
     assert database.unread_photos(limit=10, since="2026-10-21T07:00:00+00:00") == [
-        "rig/2026-10-21T07:30:00+00:00", "rig/2026-10-21T06:30:00+00:00"
+        "rig/2026-10-21T07:30:00+00:00", "rig/2026-10-21T07:00:00+00:00", "rig/2026-10-21T06:30:00+00:00"
     ]
 
 
@@ -731,3 +735,97 @@ def test_a_damaged_info_file_with_an_unusual_name_does_not_stop_the_others_being
 
     assert adopted.added == 1
     assert record["path"] in database.captures_by_path([record["path"]])
+
+
+def test_last_scheduled_slot_is_scoped_to_the_current_schedule_and_includes_misses() -> None:
+    first = database.create_experiment(uuid="last", created_at="a")["id"]
+    second = database.create_experiment(uuid="other", created_at="a")["id"]
+    database.record_scheduled_photos(first, "old", [(100, "z", None, "failed")])
+    database.record_scheduled_photos(second, "new", [(50, "y", None, None)])
+    assert database.last_scheduled_slot(first, "new") == 0
+    database.record_scheduled_photos(first, "new", [(3, "c", None, None), (4, "d", None, "failed")])
+    assert database.last_scheduled_slot(first, "new") == 4
+
+
+def test_known_capture_paths_returns_only_rows_on_file_even_for_large_batches() -> None:
+    for path in ("x", "y"):
+        database.record_capture(
+            taken_at="a", path=path, purpose="capture", calibration=None, validation=None,
+            lens_position=None, focus_locked_at=None, exposure_us=None, analogue_gain=None, flags=[],
+        )
+    assert database.known_capture_paths([]) == set()
+    assert database.known_capture_paths(["x"] + [str(i) for i in range(1000)] + ["x"]) == {"x"}
+
+
+def test_scheduled_photos_crossing_restarts_are_returned_once_in_slot_order() -> None:
+    experiment_id = database.create_experiment(uuid="crossed", created_at="a")["id"]
+    slots = []
+    for slot, (due, taken) in enumerate([("a", "c"), ("c", "d"), ("e", "h"), ("k", "m")], start=1):
+        photo = database.record_capture(
+            taken_at=taken, path=str(slot), purpose="capture", calibration=None, validation=None,
+            experiment_id=experiment_id, lens_position=None, focus_locked_at=None, exposure_us=None,
+            analogue_gain=None, flags=[],
+        )
+        slots.append((slot, due, photo, None))
+    database.record_scheduled_photos(experiment_id, "a", slots)
+    assert database.scheduled_photos_taken(experiment_id, "a", restarts=[]) == []
+    assert database.scheduled_photos_taken(experiment_id, "a", restarts=["f", "c", "g"]) == [
+        {"due_at": "a", "taken_at": "c"}, {"due_at": "e", "taken_at": "h"}]
+    assert len(database.scheduled_photos_taken(experiment_id, "a")) == 4
+
+
+def test_purge_cannot_slip_between_resume_check_and_writing_a_new_period(monkeypatch):
+    eid = database.create_experiment(uuid="resume", created_at="a")["id"]
+    database.start_experiment(eid, now="b", folder="resume")
+    database.stop_experiment(eid, now="c")
+    monkeypatch.setattr(settings, "LOCK_WAIT_S", 0.02)
+    original = database._experiment
+    attempted = []
+
+    def try_purge_after_read(conn, experiment_id):
+        state = original(conn, experiment_id)
+        if not attempted:
+            attempted.append(True)
+            # Another HTTP request can run here, between SELECT and the write.
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                database.purge_experiment(experiment_id, now="d")
+        return state
+
+    monkeypatch.setattr(database, "_experiment", try_purge_after_read)
+    assert database.start_experiment(eid, now="e")["state"] == "running"
+    assert attempted and database.running_experiment()["purged_at"] is None
+
+
+def test_scheduler_reads_the_open_period_and_its_owner_in_one_snapshot(monkeypatch):
+    eid = database.create_experiment(uuid="owner", created_at="a")["id"]
+    database.start_experiment(eid, now="b", folder="owner")
+    with contextlib.closing(sqlite3.connect(db_path())) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    original = database._experiment
+    stopped = []
+
+    def stop_after_owner_lookup(conn, experiment_id):
+        if not stopped:
+            stopped.append(True)
+            database.stop_experiment(experiment_id, now="c")
+        return original(conn, experiment_id)
+
+    monkeypatch.setattr(database, "_experiment", stop_after_owner_lookup)
+    old = database.running_experiment()
+    assert old["state"] == "running" and old["periods"][-1]["ended_at"] is None
+    assert stopped and database.running_experiment() is None
+
+
+def test_a_busy_resume_reports_retry_without_changing_the_period(monkeypatch):
+    eid = captures.create_experiment(name="Held")["id"]
+    captures.start_experiment(eid)
+    stopped = captures.stop_experiment(eid)
+    client = TestClient(app)
+    monkeypatch.setattr(settings, "LOCK_WAIT_S", 0.02)
+    with contextlib.closing(sqlite3.connect(db_path())) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        response = client.post(f"/api/experiments/{eid}/start")
+    assert response.status_code == 503
+    assert "try again" in response.json()["detail"]
+    assert database.get_experiment(eid)["periods"] == stopped["periods"]
+    assert client.post(f"/api/experiments/{eid}/start").json()["state"] == "running"

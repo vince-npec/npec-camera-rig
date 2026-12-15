@@ -244,8 +244,14 @@ def test_a_round_inside_the_cold_start_window_is_held_back_until_overridden(
     assert body["rounds"][0]["counted"]
 
 
-def test_a_round_after_a_camera_fault_is_held_back_until_overridden(tray_scene: dict) -> None:
+def test_a_round_after_a_camera_fault_is_held_back_until_overridden(tray_scene, monkeypatch) -> None:
+    import time
     from npec_rig import health
+
+    if not hasattr(time, "CLOCK_BOOTTIME"):
+        # Simulate this boot only when the host lacks Linux's uptime and boot ID.
+        monkeypatch.setattr(health, "_boot_id", lambda: "synthetic-boot")
+        monkeypatch.setattr(health, "_uptime_s", time.monotonic)
 
     client = TestClient(app)
     session = _calibrate_and_start(client)

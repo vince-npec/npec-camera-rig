@@ -39,7 +39,7 @@ import numpy as np
 from PIL import Image
 
 from npec_rig import settings
-from npec_rig.captures import photos_root
+from npec_rig.captures import photo_file
 from npec_rig.tags import TagDetection, detect_tags, grayscale_uint8
 
 # Bump when detect_tags changes what it finds: stored detections from an older detector are then
@@ -201,9 +201,13 @@ def stored_tag_detections(source: str) -> list[TagDetection] | None:
         ).fetchone()
     if row is None:
         return None
-    if row[0] == TAG_DETECTOR_VERSION or not (photos_root() / f"{source}.jpg").exists():
-        return [_detection_from_json(d) for d in json.loads(row[1])]
-    return None
+    if row[0] != TAG_DETECTOR_VERSION:
+        # Rig photos use a short capture reference. Experiment stills already use the
+        # complete gallery path and live under a different root (#55).
+        path = source if source.startswith("experiments/") else f"rig/{source}"
+        if photo_file(path) is not None:
+            return None
+    return [_detection_from_json(d) for d in json.loads(row[1])]
 
 
 def tag_detections(

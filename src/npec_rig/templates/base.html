@@ -2,6 +2,7 @@
     control-free gutter on the right, and an action bar shown only when a page fills it. -#}
 {%- import "_ui.html" as ui -%}
 {%- set sections = [
+  ("overview", "/overview", "overview", "Overview"),
   ("setup", "/setup", "setup", "Setup"),
   ("gallery", "/gallery", "capture", "Capture"),
   ("experiments", "/experiments", "experiments", "Experiments"),
@@ -18,27 +19,44 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/squareness-guides.js"></script>
   <script src="/static/ui.js" defer></script>
+  <script src="/static/section-menu.js" defer></script>
   {% block head_extra %}{% endblock %}
 </head>
 <body>
   <div class="app">
     <nav class="rail" aria-label="Sections">
-      {%- for key, href, icon_name, label in sections %}
-      <a class="rail-btn hit" href="{{ href }}"{% if nav_active == key %} aria-current="page"{% endif %}>
-        {{ ui.icon(icon_name) }}{{ label }}
-      </a>
-      {%- endfor %}
-      <div class="rail-spacer"></div>
-      {#- The rig's name on every page, so a screen says which rig it shows (#82). One place, here. -#}
-      <div class="rail-name">{{ rig_name() }}</div>
-      {#- Pages outside the sections, at the foot of the rail. About will also hold manuals and links (#390). -#}
-      <a class="rail-btn hit" href="/about"{% if nav_active == "about" %} aria-current="page"{% endif %}>
-        {{ ui.icon("about") }}About
-      </a>
-      {% include "_camera_status.html" %}
+      <div id="rail-links">
+        {%- for key, href, icon_name, label in sections %}
+        <a class="rail-btn hit" href="{{ href }}"{% if nav_active == key %} aria-current="page"{% endif %}>
+          {{ ui.icon(icon_name) }}{{ label }}{% if key == "overview" %}<span class="rail-alert" hidden></span>{% endif %}
+        </a>
+        {%- endfor %}
+        <div class="rail-spacer"></div>
+        {#- The rig's name on every page, so a screen says which rig it shows (#82). One place, here. -#}
+        <div class="rail-name">{{ rig_name() }}</div>
+        {#- Pages outside the sections, at the foot of the rail. About will also hold manuals and links (#390). -#}
+        <a class="rail-btn hit" href="/about"{% if nav_active == "about" %} aria-current="page"{% endif %}>
+          {{ ui.icon("about") }}About
+        </a>
+      </div>
+      <button type="button" class="rail-btn hit" id="section-toggle"
+              aria-haspopup="dialog" aria-controls="section-menu" aria-expanded="false">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 5h18M3 12h18M3 19h18"/>
+        </svg>
+        Sections
+      </button>
+      <dialog id="section-menu" aria-labelledby="section-title">
+        <div class="section-head">
+          <h2 id="section-title">Sections</h2>
+          <button type="button" class="btn hit" id="section-close">Close</button>
+        </div>
+      </dialog>
     </nav>
     <main class="work">
       <div class="head-block">
+        {% include "_camera_status.html" %}
         <header class="work-head">
           {#- A page with no breadcrumb is a section's own page: its head names the section. -#}
           {% block breadcrumb %}
@@ -49,6 +67,14 @@
         {% block subhead %}{% endblock %}
       </div>
       <div class="scroll">
+        {%- if nav_active in ("gallery", "data", "randomize", "experiments")
+              or request.url.path in ("/setup", "/setup/validation") %}
+        {%- set view = rig_view() %}
+        <p data-view-caution class="view-caution"{% if view.profile != "shelf" %} hidden{% endif %}>
+          <b>{{ view.view or "Wide-angle view" }}</b> · Photo and ID review only.
+          Wide-angle correction is not applied. Check dark trays by eye before using any results.
+        </p>
+        {%- endif %}
         {% block content %}{% endblock %}
       </div>
       {%- if self.action_bar() | trim %}

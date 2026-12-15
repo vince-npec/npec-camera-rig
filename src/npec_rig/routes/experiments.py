@@ -37,6 +37,11 @@ class ExperimentFields(BaseModel):
     dwell_limit_h: float | None = Field(default=None, gt=0)
 
 
+class ExperimentEdit(ExperimentFields):
+    # Optional for older API clients. The page always submits the version it opened.
+    edit_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
 def _cleaned(fields: ExperimentFields) -> dict:
     """Only the fields sent, with blank text stored as empty (NULL)."""
     sent = fields.model_dump(exclude_unset=True)
@@ -49,6 +54,7 @@ def _cleaned(fields: ExperimentFields) -> dict:
 
 
 def _with_schedule(experiment: dict) -> dict:
+    experiment["edit_token"] = database.experiment_edit_token(experiment)
     experiment["schedule"] = scheduler.schedule(experiment)
     return experiment
 
@@ -60,11 +66,16 @@ def _experiment_action(action, *args, **kwargs) -> dict:
         raise HTTPException(404, str(exc)) from exc
     except database.ExperimentError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except sqlite3.OperationalError as exc:
+        if not tray_readings.rig_db_locked(exc):
+            raise
+        raise HTTPException(503, "The database is busy. Check the experiment state and try again.") from exc
 
 
 @router.get("/api/experiments")
 def api_experiments() -> list[dict]:
     """Every experiment, newest first, with its state, periods, newest export and Reprocess progress."""
+    exports.retry_failed_export()
     experiments = database.list_experiments()
     for experiment in experiments:
         # Without the failed photos, which can be many: GET .../reprocess has them.
@@ -75,6 +86,7 @@ def api_experiments() -> list[dict]:
         # "complete" when Purge would in fact refuse it, or the reverse.
         status = exports.purge_status(experiment["id"])
         experiment["complete_export"] = status["export"] if status["blocked"] is None else None
+        experiment["purge_blocked"] = status["blocked"]
         experiment["purge_confirmation"] = captures.purge_confirmation(experiment)
         # Trays too long in one table location (#332): only a running experiment's trays can
         # still be moved.
@@ -91,7 +103,7 @@ def api_create_experiment(fields: ExperimentFields) -> dict:
 
 
 @router.patch("/api/experiments/{experiment_id}")
-def api_update_experiment(experiment_id: int, fields: ExperimentFields) -> dict:
+def api_update_experiment(experiment_id: int, fields: ExperimentEdit) -> dict:
     return _with_schedule(
         _experiment_action(captures.update_experiment, experiment_id, **_cleaned(fields))
     )
@@ -120,13 +132,16 @@ def api_discard_experiment(experiment_id: int) -> dict:
 class PurgeRequest(BaseModel):
     confirm: str
     override_no_export: bool = False
+    # Number in the operator's warning. If it changed after the dialog opened,
+    # the operator has not agreed to discard those other files.
+    unrecorded_seen: StrictInt | None = None
 
 
 @router.post("/api/experiments/{experiment_id}/purge")
 def api_purge_experiment(experiment_id: int, request: PurgeRequest) -> dict:
     """Delete a stopped experiment's photos, rows and export zips; its record stays. Unless
     `override_no_export`, refused with 409 and a reason (#482): `part0_unsent`, `photos_added`
-    (with a `count`) or `reprocessed`, each with a plain `message`, from `exports.purge_status`,
+    (with a `count`), `period_changed` or `reprocessed`, each with a plain `message`, from `exports.purge_status`,
     the same check the Experiments and Data pages' "can Purge happen" reading uses. Always, with
     or without the override, refused with the reason `busy` while an export, a Reprocess or a
     time lapse of that experiment runs (#490); the delete then checks again inside its lock."""
@@ -134,21 +149,39 @@ def api_purge_experiment(experiment_id: int, request: PurgeRequest) -> dict:
     if busy is not None:
         raise HTTPException(409, busy)
     covered = None
-    if not request.override_no_export:
+    checked_export = None
+    if not request.override_no_export or request.unrecorded_seen is not None:
         # Photos saved while rig.db was locked get their rows first, so the check below sees them
         # and asks for a new export instead of Purge deleting them unexported (#489).
-        captures.adopt_quietly(experiment_id)
+        count = _recover_before_purge(experiment_id)
+        if count != (request.unrecorded_seen or 0):
+            raise HTTPException(409, {
+                "reason": "unrecorded_changed", "count": count,
+                "message": f"Check again before purging. {count} photos now have no record. Preserve the originals.",
+            })
+    if not request.override_no_export:
         status = _experiment_action(exports.purge_status, experiment_id)
         if status["blocked"] is not None:
             raise HTTPException(409, status["blocked"])
         covered = status["covered_capture_ids"]  # the delete checks again, inside its lock (#490)
+        checked_export = status["export"]
     return _experiment_action(
         captures.purge_experiment,
         experiment_id,
         confirm=request.confirm,
         override_no_export=True,
         covered_ids=covered,
+        checked_export=checked_export,
     )
+
+
+def _recover_before_purge(experiment_id: int) -> int:
+    # A failed scan leaves unknown coverage. An explicit override remains a
+    # separate operator decision, never the side effect of a transient failure.
+    try:
+        return captures.adopt_all_unrecorded_photos(experiment_id)
+    except (sqlite3.Error, RuntimeError, OSError) as exc:
+        raise HTTPException(503, f"Could not check the saved photos, try again: {exc}") from exc
 
 
 @router.post("/api/experiments/{experiment_id}/purge-check")
@@ -157,10 +190,7 @@ def api_purge_check(experiment_id: int) -> dict:
     say how many photos are still without one, so Purge would delete them unexported (#489). Only
     photos whose info file cannot be read stay without a row. 503 while rig.db is locked."""
     _experiment_action(database.get_experiment, experiment_id)  # 404 for no such experiment
-    try:
-        return {"photos_without_row": captures.adopt_all_unrecorded_photos(experiment_id)}
-    except (sqlite3.Error, RuntimeError, OSError) as exc:
-        raise HTTPException(503, f"rig.db is busy, try again: {exc}") from exc
+    return {"photos_without_row": _recover_before_purge(experiment_id)}
 
 
 class ReprocessRequest(BaseModel):
@@ -181,7 +211,8 @@ def api_reprocess_experiment(experiment_id: int, request: ReprocessRequest | Non
 
     `{"dry_run": true}` (or `?dry_run=true`) only returns the photo count and an estimated time and
     changes nothing. A real start needs the body `{"confirm": <the experiment's ID>}`: without it
-    nothing starts (400). 409 while a Reprocess is running or a time lapse video is being made.
+    nothing starts (400). 409 while a Reprocess is running, a time lapse video is being made,
+    or a data export of this experiment is being prepared.
     Progress and failed photos: GET, which reads rig.db and so survives a restart;
     `.../reprocess/stop` ends it after the photo it is on."""
     request = request or ReprocessRequest()
@@ -228,7 +259,7 @@ class ExportChoice(BaseModel):
 def api_export_experiment(experiment_id: int, choice: ExportChoice | None = None) -> dict:
     """Start building an export, of photos up to now if the experiment is running; it is
     prepared in the background. With no choice sent, it holds everything. 409 while a time lapse
-    video is being made."""
+    video is being made or a data export would overlap a Reprocess of this experiment."""
     choice = choice or ExportChoice()
     if not (choice.data or choice.photos):
         raise HTTPException(422, "tick the data, the photos or both")
@@ -249,8 +280,7 @@ def api_export(export_id: int) -> dict:
 
 @router.post("/api/exports/{export_id}/stop")
 def api_stop_export(export_id: int) -> dict:
-    """Stop building an export's data file (#437): it ends within one photo, marked stopped, and
-    no part-built file is left."""
+    """Request a stop between photos or ZIP chunks. Return the current export status."""
     return _experiment_action(exports.stop_export, export_id)
 
 

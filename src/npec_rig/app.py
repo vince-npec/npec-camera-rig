@@ -1,4 +1,6 @@
+import fcntl
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,12 +17,14 @@ from npec_rig.calibration_store import (
     CalibrationUnreadableError,
     calibration_root,
 )
-from npec_rig.camera import CameraFaultError, CameraManager
-from npec_rig.captures import experiments_root, photos_root, record_app_start, record_app_stop
-from npec_rig import exports, images, tags, timelapse
+from npec_rig.camera import CameraBusyError, CameraFaultError, CameraManager
+from npec_rig.captures import PhotoSaveError, experiments_root, photos_root, record_app_start, record_app_stop
+from npec_rig import exports, images, tags, timelapse, monitor
+from npec_rig.routes import overview
 from npec_rig.photo_tags import CaptureNotFoundError, CaptureRefError, FrameMissingError
 from npec_rig.validation import RoundNotFoundError, ValidationRefusedError
 from npec_rig.scheduler import Scheduler
+from npec_rig.settings import db_path
 from npec_rig import tray_readings
 from npec_rig.tray_readings import TrayReader
 from npec_rig.validation_store import SessionNotFoundError
@@ -39,8 +43,25 @@ photos_root().mkdir(parents=True, exist_ok=True)
 experiments_root().mkdir(parents=True, exist_ok=True)
 calibration_root().mkdir(parents=True, exist_ok=True)
 
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    # Refuse a second server *before* it runs restart cleanup, opens the camera, or takes a
+    # duplicate photo. A local file beside rig.db holds an advisory lock, released by closing the
+    # file (also on process death). Never unlink it: two workers could then lock different inodes.
+    path = db_path().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(path.name + ".instance.lock").open("ab") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError(f"A camera rig app is already running on {path}. Use one worker.") from exc
+        async with _serve():
+            yield
+
+
+@asynccontextmanager
+async def _serve() -> AsyncIterator[None]:
     # The gap since the last tick is measured at start, before any photo (captures.py).
     record_app_start()
     # An export cut off by the previous stop can never finish (exports.py).
@@ -54,27 +75,40 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     except Exception:  # noqa: BLE001 -- logged; the camera and the photos come first
         logger.exception("Time lapse videos cut off by the last stop could not be removed")
     photo_scheduler = Scheduler()
-    photo_scheduler.start()
-    # Reads each photo for its trays after it is saved (#222).
     tray_reader = TrayReader()
-    tray_reader.start()
-    # Opened now, in the background, so health says whether a camera is attached and working
-    # without waiting for the first photo (#252).
-    CameraManager.open_in_background()
-    yield
-    # A scheduled photo already being taken finishes; the camera close below waits for it.
-    photo_scheduler.stop(timeout_s=0)
-    # A tag search under way is not waited for: its thread ends with the process.
-    tray_reader.stop(timeout_s=0)
-    record_app_stop()
-    # An open still under way would start a camera program after the close below (#252).
-    if not await run_in_threadpool(CameraManager.wait_for_open, SHUTDOWN_CAMERA_OPEN_WAIT_S):
-        logger.warning("The camera was still opening at shutdown; it is not closed cleanly")
-    # End the camera program cleanly, so the camera is closed rather than killed (#51).
-    manager = CameraManager._instance
-    close = getattr(manager._backend, "close", None) if manager is not None else None
-    if close is not None:
-        await run_in_threadpool(_close_camera_when_idle, manager, close)
+    observer = monitor.Monitor()
+    app.state.monitor = observer
+    photo_scheduler.start()
+    try:
+        # Reads each photo for its trays after it is saved (#222).
+        tray_reader.start()
+        # Open in the background so health reports availability before the first photo (#252).
+        CameraManager.open_in_background()
+        try:
+            observer.start()
+        except Exception:
+            logger.exception("Could not start all rig checks")
+        yield
+    finally:
+        # Share the shutdown budget with closing the camera. Its lock alone only covers
+        # getting the frame, not writing the JPEG, its info file and its schedule slot.
+        deadline = time.monotonic() + SHUTDOWN_CAMERA_IDLE_WAIT_S
+        photo_scheduler.stop(timeout_s=0)
+        tray_reader.stop(timeout_s=0)
+        await run_in_threadpool(observer.stop)
+        app.state.monitor = None
+        if not await run_in_threadpool(photo_scheduler.stop, max(0, deadline - time.monotonic())):
+            logger.error("Scheduled photo work still running at shutdown. Check the last photo after restart.")
+        record_app_stop()
+        # An open still under way would start a camera program after the close below (#252).
+        open_wait = min(SHUTDOWN_CAMERA_OPEN_WAIT_S, max(0, deadline - time.monotonic()))
+        if not await run_in_threadpool(CameraManager.wait_for_open, open_wait):
+            logger.warning("The camera was still opening at shutdown; it is not closed cleanly")
+        # End the camera program cleanly, so the camera is closed rather than killed (#51).
+        manager = CameraManager._instance
+        close = getattr(manager._backend, "close", None) if manager is not None else None
+        if close is not None:
+            await run_in_threadpool(_close_camera_when_idle, manager, close, max(0, deadline - time.monotonic()))
 
 
 # The launch command's --timeout-graceful-shutdown cancels a live stream that is still open, but a
@@ -86,9 +120,9 @@ SHUTDOWN_CAMERA_IDLE_WAIT_S = 120.0
 SHUTDOWN_CAMERA_OPEN_WAIT_S = 45.0
 
 
-def _close_camera_when_idle(manager: CameraManager, close: Callable[[], None]) -> None:
+def _close_camera_when_idle(manager: CameraManager, close: Callable[[], None], timeout_s: float) -> None:
     """Run `close` holding the manager's call lock, so no camera call is in flight under it."""
-    acquired = manager._call_lock.acquire(timeout=SHUTDOWN_CAMERA_IDLE_WAIT_S)
+    acquired = manager._call_lock.acquire(timeout=timeout_s)
     if not acquired:
         logger.error(
             "A camera call was still running after %.0f s at shutdown; closing the camera anyway",
@@ -116,6 +150,8 @@ async def _camera_fault(_request: Request, exc: CameraFaultError) -> JSONRespons
 # the status a route used to give it (#182). Only these classes: a handler on LookupError or
 # ValueError itself would turn a KeyError bug into a 404.
 _DOMAIN_ERROR_STATUS = {
+    CameraBusyError: 409,
+    PhotoSaveError: 503,
     CaptureRefError: 422,
     CaptureNotFoundError: 404,
     FrameMissingError: 409,
@@ -156,6 +192,7 @@ app.mount(
 # One route file per feature (#181). Each feature's routes keep their order within their file;
 # no two files serve the same path.
 app.include_router(shell.router)
+app.include_router(overview.router)
 app.include_router(focus.router)
 app.include_router(experiments.router)
 app.include_router(gallery.router)

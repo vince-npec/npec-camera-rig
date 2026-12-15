@@ -18,6 +18,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture(autouse=True)
 def isolated_photos_root(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
 
 
 def _frame() -> np.ndarray:
@@ -283,6 +284,8 @@ def test_photo_file_finds_rig_and_experiment_photos(two_roots, tmp_path) -> None
     "rig/2026-10-14/090000_000000.jpg",
     "/var/lib/npec-rig/rig/2026-10-14/090000_000000",
     "calibration/2026-10-14/090000_000000",
+    "rig/2026-10-14/090000_000000\n",
+    "experiments/.hidden/stills/2026-10-14/090000_000000",
 ])
 def test_photo_file_rejects_anything_not_shaped_like_a_gallery_path(path) -> None:
     with pytest.raises(ValueError):
@@ -600,3 +603,345 @@ def test_a_photo_that_never_belongs_to_an_experiment_does_not_look_up_its_owner(
     assert isinstance(record, dict), record
     assert record["path"].startswith("rig/")
     assert len(list(photos_root().rglob("*.jpg"))) == 1
+
+
+def test_a_machine_without_a_boot_clock_still_records_the_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    monkeypatch.delattr(time, "CLOCK_BOOTTIME", raising=False)
+    _, record = take_photo("capture")
+    assert record["uptime"]["pi_up_s"] is None
+    assert record["uptime"]["flagged"]
+    assert "the Pi uptime could not be read" in record["flags"]
+
+
+def test_a_failed_save_does_not_report_a_new_good_photo() -> None:
+    from npec_rig import health
+
+    before = health.camera_health()["last_good_photo_utc"]
+    photos_root().write_bytes(b"not a directory")
+    with pytest.raises(OSError):
+        take_photo("capture")
+    assert health.camera_health()["last_good_photo_utc"] == before
+
+
+def test_a_failed_sidecar_write_leaves_no_temporary_frame_and_next_photo_succeeds() -> None:
+    recursive = []
+    recursive.append(recursive)
+    with pytest.raises(ValueError, match="Circular reference"):
+        take_photo("capture", {"invalid": recursive})
+    assert not [path for path in photos_root().rglob("*") if path.is_file()]
+    _, record = take_photo("capture")
+    assert captures.photo_file(record["path"]) is not None
+
+
+def test_a_repeated_clock_reading_never_overwrites_a_photo(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    class SameClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
+
+    monkeypatch.setattr(captures, "datetime", SameClock)
+    _, record = take_photo("capture", {"notes": "original"})
+    with pytest.raises(captures.PhotoSaveError, match="clock"):
+        take_photo("capture", {"notes": "later"})
+    photo = captures.photo_file(record["path"])
+    assert json.loads(photo.with_suffix(".json").read_text())["notes"] == "original"
+    assert not list(photo.parent.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("bad_data", [b"\xff", b"[]", b"null"])
+def test_a_non_object_or_unreadable_info_file_cannot_break_the_gallery(bad_data) -> None:
+    _, record = take_photo("capture")
+    captures.photo_file(record["path"]).with_suffix(".json").write_bytes(bad_data)
+    photo = list_recent_captures()[0]
+    assert photo["record"]["path"] == record["path"]
+    assert photo["filename"] == record["filename"]
+
+
+@pytest.mark.parametrize("fault", [
+    "wrong-owner", "missing-json", "incomplete-jpeg", "invalid-time", "non-text-calibration",
+    "invalid-flags", "invalid-sensor-value", "invalid-validation",
+])
+def test_adoption_reports_damaged_or_foreign_pairs_and_recovers_the_rest(monkeypatch, tmp_path, fault) -> None:
+    from npec_rig import database
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    experiment = captures.start_experiment(captures.create_experiment()["id"])
+    _, saved = take_photo("capture")
+    first = captures.photo_file(saved["path"])
+    for stem in ("010000_000001", "010000_000002"):
+        jpeg = first.with_name(f"{stem}.jpg")
+        jpeg.write_bytes(first.read_bytes())
+        jpeg.with_suffix(".json").write_bytes(first.with_suffix(".json").read_bytes())
+
+    bad = first.with_name("010000_000001.jpg")
+    info = bad.with_suffix(".json")
+    if fault == "wrong-owner":
+        record = json.loads(info.read_text())
+        record["experiment"]["uuid"] = "another-experiment"
+        info.write_text(json.dumps(record))
+    elif fault == "missing-json":
+        info.unlink()
+    elif fault in ("invalid-time", "non-text-calibration", "invalid-flags", "invalid-sensor-value", "invalid-validation"):
+        record = json.loads(info.read_text())
+        field, value = {
+            "invalid-time": ("timestamp", "not a time"),
+            "non-text-calibration": ("calibration", {"broken": True}),
+            "invalid-flags": ("flags", "broken"),
+            "invalid-sensor-value": ("sensor_metadata", {"ExposureTime": [1, 2]}),
+            "invalid-validation": ("validation", {"session": ["not a session ID"]}),
+        }[fault]
+        record[field] = value
+        info.write_text(json.dumps(record))
+    else:
+        bad.write_bytes(b"\xff\xd8truncated")
+    assert captures.adopt_all_unrecorded_photos(experiment["id"]) == 1
+    assert {row["path"].split("/")[-1] for row in database.captures_for_experiment(experiment["id"])} == {
+        first.stem, "010000_000002"
+    }
+    assert bad.exists()
+
+
+def test_a_lone_sidecar_or_impossible_slot_cannot_advance_recovery(tmp_path, monkeypatch) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    experiment = captures.start_experiment(captures.create_experiment(interval_s=60)["id"])
+    _, saved = take_photo("capture")
+    original = captures.photo_file(saved["path"])
+    since = experiment["schedule_since"]
+    due = (datetime.fromisoformat(since) + timedelta(seconds=60)).isoformat()
+    info = json.loads(original.with_suffix(".json").read_text())
+    for slot in (1, 2, 10**12):
+        sidecar = original.with_name(f"120000_{slot % 1000:06d}.json")
+        if slot != 1:
+            sidecar.with_suffix(".jpg").write_bytes(original.read_bytes())
+        position = {"since": since, "slot": slot, "due_at": due}
+        sidecar.write_text(json.dumps({**info, "timestamp": due, "schedule": position}))
+    assert captures.scheduled_slots_on_disk(experiment, since, from_day=saved["date"]) == {}
+
+
+def test_a_database_lock_after_the_still_cannot_discard_the_chosen_jpeg_setting(monkeypatch, tmp_path) -> None:
+    import contextlib
+
+    from npec_rig.camera import SyntheticBackend
+    from tests.helpers import lock_held
+
+    class LockingStill(SyntheticBackend):
+        def capture_full_res(self):
+            frame = super().capture_full_res()
+            held.enter_context(lock_held(15, until=release, readers_too=True))
+            return frame
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    experiment = captures.start_experiment(captures.create_experiment()["id"])
+    CameraManager.set_instance(CameraManager(LockingStill()))
+    settings.set_photo_quality(84, "4:2:0")
+    release = threading.Event()
+    with contextlib.ExitStack() as held:
+        monkeypatch.setattr(settings, "LOCK_WAIT_S", 0.01)
+        try:
+            _, record = take_photo("capture", expected_owner=experiment)
+        finally:
+            release.set()
+    assert record["capture_id"] is None
+    assert record["photo_quality"] == {"quality": 84, "chroma": "4:2:0"}
+    assert record["experiment"]["id"] == experiment["id"]
+    assert captures.adopt_unrecorded_photos(experiment).added == 1
+
+
+def test_switching_experiments_closes_the_first_folders_record(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    first = captures.start_experiment(captures.create_experiment()["id"])
+    second = captures.start_experiment(captures.create_experiment()["id"], stop_running=True)
+    file = captures.experiments_root() / first["folder"] / "experiment.json"
+    archived = json.loads(file.read_text())
+    assert archived["state"] == "stopped"
+    assert archived["periods"][-1]["ended_at"] == second["periods"][-1]["started_at"]
+
+
+def test_photo_file_does_not_list_experiments_or_follow_nested_links(two_roots, tmp_path, monkeypatch) -> None:
+    def no_scan(*args):
+        pytest.fail("a single photo lookup cannot scan all experiments")
+
+    monkeypatch.setattr(captures, "_photo_roots", no_scan)
+    root = captures.experiments_root()
+    owner = root / "2026-10-14_abcd1234"
+    (root / "alias").symlink_to(owner, target_is_directory=True)
+    (photos_root() / "2026-10-16").symlink_to(owner / "stills" / "2026-10-14", target_is_directory=True)
+    external = tmp_path / "outside.jpg"
+    external.write_bytes(b"unrelated data")
+    (photos_root() / "2026-10-15" / "120000_000000.jpg").symlink_to(external)
+    assert captures.photo_file("experiments/2026-10-14_abcd1234/stills/2026-10-14/120000_000000").is_file()
+    assert captures.photo_file("experiments/alias/stills/2026-10-14/120000_000000") is None
+    assert captures.photo_file("rig/2026-10-16/120000_000000") is None
+    assert captures.photo_file("rig/2026-10-15/120000_000000") is None
+
+
+def test_gallery_only_lists_rig_named_files_without_nested_links(two_roots, tmp_path) -> None:
+    root = captures.experiments_root()
+    owner = root / "2026-10-14_abcd1234"
+    (root / "alias").symlink_to(owner, target_is_directory=True)
+    (photos_root() / "2026-10-16").symlink_to(owner / "stills" / "2026-10-14", target_is_directory=True)
+    day_dir = photos_root() / "2026-10-15"
+    (day_dir / "120000_000000.jpg").symlink_to(day_dir / "010000_000000.jpg")
+    (day_dir / "._010000_000000.jpg").write_bytes(b"resource fork")
+    (day_dir / "030000_000000.jpg").mkdir()
+    sidecar = tmp_path / "outside.json"
+    sidecar.write_text('{"notice":"hidden"}')
+    (day_dir / "010000_000000.json").symlink_to(sidecar)
+    assert sum(hour["count"] for hour in captures.capture_hours()) == 7
+    recent = list_recent_captures()
+    assert len(recent) == 7
+    assert "notice" not in recent[0]
+
+
+def test_gallery_skips_old_day_contents_when_the_page_is_full(two_roots, monkeypatch) -> None:
+    import os
+    from pathlib import Path
+
+    _put_photo(captures.experiments_root() / "old" / "stills" / "2026-10-13", "010000_000000")
+    scan = os.scandir
+
+    def scan_recent(path):
+        if isinstance(path, (str, os.PathLike)):
+            assert Path(path).name != "2026-10-13", "older day content was read"
+        return scan(path)
+
+    monkeypatch.setattr(os, "scandir", scan_recent)
+    assert [photo["key"] for photo in list_recent_captures(limit=2)] == [
+        "2026-10-15T010000_000000", "2026-10-14T120000_000000",
+    ]
+
+
+def test_archive_recovery_reports_inaccessible_day_folders(monkeypatch, tmp_path) -> None:
+    import os
+    from pathlib import Path
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    experiment = captures.start_experiment(captures.create_experiment()["id"])
+    _, saved = take_photo("capture")
+    day = captures.photo_file(saved["path"]).parent
+    original = os.scandir
+
+    def inaccessible(path):
+        if isinstance(path, (str, os.PathLike)) and Path(path) == day:
+            raise PermissionError("day inaccessible")
+        return original(path)
+
+    monkeypatch.setattr(os, "scandir", inaccessible)
+    with pytest.raises(PermissionError, match="day inaccessible"):
+        captures.adopt_all_unrecorded_photos(experiment["id"])
+
+
+def test_archive_recovery_cannot_resurrect_a_purged_row(monkeypatch, tmp_path) -> None:
+    from npec_rig import database
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    experiment = captures.start_experiment(captures.create_experiment(name="Old")["id"])
+    _, saved = take_photo("capture")
+    captures.stop_experiment(experiment["id"])
+    with sqlite3.connect(database.db_path()) as conn:
+        conn.execute("DELETE FROM capture WHERE id = ?", (saved["capture_id"],))
+
+    original = database.record_capture
+
+    def after_purge(**kwargs):
+        captures.purge_experiment(experiment["id"], confirm="Old", override_no_export=True)
+        return original(**kwargs)
+
+    monkeypatch.setattr(database, "record_capture", after_purge)
+    assert captures.adopt_all_unrecorded_photos() == 0
+    assert database.get_experiment(experiment["id"])["state"] == "purged"
+    assert database.captures_for_experiment(experiment["id"]) == []
+
+
+def test_a_yielded_scan_keeps_the_correct_rows_after_stop_and_resume(monkeypatch, tmp_path) -> None:
+    from npec_rig import database
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    experiment = captures.start_experiment(captures.create_experiment()["id"])
+    paths = [take_photo("capture")[1]["path"] for _ in range(3)]
+    with sqlite3.connect(database.db_path()) as conn:
+        conn.execute("DELETE FROM capture WHERE experiment_id = ?", (experiment["id"],))
+    monkeypatch.setattr(captures, "_ADOPT_BATCH", 1)
+    scanner = captures.adopt_archive_batches()
+    assert next(scanner) == 0
+    assert len(database.captures_for_experiment(experiment["id"])) == 1
+    captures.stop_experiment(experiment["id"])  # also recovers the remaining photos
+    captures.start_experiment(experiment["id"])
+    paths.append(take_photo("capture")[1]["path"])
+    assert sum(scanner) == 0
+    rows = database.captures_for_experiment(experiment["id"])
+    assert [row["path"] for row in rows] == paths
+    assert [row["added_later"] for row in rows] == [1, 1, 1, 0]
+
+
+def test_gallery_does_not_read_special_files_as_photo_records(two_roots, monkeypatch) -> None:
+    import os
+    from pathlib import Path
+
+    path = photos_root() / "2026-10-15" / "010000_000000.json"
+    os.mkfifo(path)
+    original = Path.read_text
+
+    def guarded_read(self, *args, **kwargs):
+        if self == path:
+            pytest.fail("opening a pipe here would wait indefinitely")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", guarded_read)
+    recent = list_recent_captures(limit=1)
+    assert recent[0]["key"] == "2026-10-15T010000_000000"
+
+
+def test_a_calibration_replaced_during_capture_cannot_lend_its_validation_to_that_photo(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from npec_rig import calibration_store, database
+    from npec_rig.camera import SyntheticBackend
+    from tests.helpers import TABLE_STEM, stored_validation, table_calibration
+
+    monkeypatch.setenv("NPEC_RIG_CALIBRATION_DIR", str(tmp_path / "calibration"))
+    table_calibration()
+    original = calibration_store.load_current_calibration()
+    newer = replace(original, frame_stem="20270102T000000000000")
+    first = stored_validation("20270101T100000000000", TABLE_STEM)
+    second = stored_validation("20270102T100000000000", newer.frame_stem)
+
+    class PromotingBackend(SyntheticBackend):
+        def capture_full_res(self):
+            frame = super().capture_full_res()
+            calibration_store.save_calibration(newer, stem=newer.frame_stem)
+            return frame
+
+    manager = CameraManager(PromotingBackend())
+    CameraManager.set_instance(manager)
+    manager.lock_focus()
+    _, saved = take_photo("capture")
+    _, following = take_photo("capture")
+    rows = database.captures_by_path([saved["path"], following["path"]])
+    for photo, stem, session in ((saved, TABLE_STEM, first), (following, newer.frame_stem, second)):
+        assert photo["calibration"] == rows[photo["path"]]["calibration"] == stem
+        assert photo["validation"]["session"] == rows[photo["path"]]["validation"] == session["id"]
+
+
+@pytest.mark.parametrize("broken", [b"null", b"[]", b"\xff"])
+def test_a_damaged_validation_session_cannot_stop_locked_focus_exposures(monkeypatch, tmp_path, broken):
+    from npec_rig import validation_store
+    from tests.helpers import table_calibration
+
+    monkeypatch.setenv("NPEC_RIG_CALIBRATION_DIR", str(tmp_path / "calibration"))
+    table_calibration()
+    sessions = validation_store.validations_root()
+    sessions.mkdir(parents=True, exist_ok=True)
+    (sessions / "20270101T100000000000.json").write_bytes(broken)
+    CameraManager.instance().lock_focus()
+    _, saved = take_photo("capture")
+    assert captures.photo_file(saved["path"]).is_file()
+    assert saved["calibration"] is not None
+    assert saved["validation"]["session"] is None
+    assert "the validation record could not be read" in saved["flags"]

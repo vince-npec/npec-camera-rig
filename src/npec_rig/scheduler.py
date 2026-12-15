@@ -6,10 +6,12 @@ restart and for any interval (a minute, an hour, a day). Slot n is due n interva
 restart resumes after the last recorded slot and counts the slots that passed while it was down.
 """
 
-import bisect
 import logging
 import math
 import threading
+import time
+from collections import deque
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from npec_rig import captures, database, images, settings
@@ -34,6 +36,7 @@ MISSED_DB_LOCKED = "rig.db could not be written"
 # A slot whose photo is on disk but whose info file could not be read (empty or damaged, as after a
 # power cut), so the photo could not be added to the database (#481, Aaron 2026-11-23).
 MISSED_RECORD_UNREADABLE = "the photo was saved but its record could not be read"
+MISSED_RECOVERY_UNCERTAIN = "could not verify the previous photo after restart, check the archive"
 
 
 def _running_schedule(experiment: dict | None) -> dict | None:
@@ -80,13 +83,9 @@ def _downtime(experiment_id: int, since: str, app_starts: list[str]) -> list[dic
 def _late_photos(experiment_id: int, since: str, app_starts: list[str]) -> list[dict]:
     """Photos due while the app was down and taken when it came back, with how late."""
     late = []
-    starts = sorted(app_starts)
-    for photo in database.scheduled_photos_taken(experiment_id, since):
-        # The first start after the photo was due: late when the app started before it was taken.
-        first = bisect.bisect_right(starts, photo["due_at"])
-        if first < len(starts) and starts[first] <= photo["taken_at"]:
-            late_s = datetime.fromisoformat(photo["taken_at"]) - datetime.fromisoformat(photo["due_at"])
-            late.append({"due": photo["due_at"], "taken": photo["taken_at"], "late_s": late_s.total_seconds()})
+    for photo in database.scheduled_photos_taken(experiment_id, since, restarts=app_starts):
+        late_s = datetime.fromisoformat(photo["taken_at"]) - datetime.fromisoformat(photo["due_at"])
+        late.append({"due": photo["due_at"], "taken": photo["taken_at"], "late_s": late_s.total_seconds()})
     return late
 
 
@@ -111,6 +110,45 @@ def schedule(experiment: dict) -> dict | None:
     }
 
 
+# Bound each write after a long outage. A month at one photo per minute costs
+# 43,200 slots, but only one photo is due now.
+_SLOT_BATCH = 1000
+
+
+@dataclass(slots=True)
+class _PendingPhoto:
+    """One attempted photo plus any consecutive missed slots immediately before it.
+    Keep the gap as a range until the photo is safely on disk, even while rig.db is locked."""
+
+    experiment_id: int
+    sched: dict
+    first: int
+    slot: int
+    database_since: datetime | None = None
+    recovered: bool = False
+    capture_id: int | None = None
+    failure: str | None = None
+
+    def batch(self, app_start: datetime) -> list[tuple[int, str, int | None, str | None]]:
+        rows = []
+        for number in range(self.first, min(self.slot + 1, self.first + _SLOT_BATCH)):
+            due = _due_at(self.sched, number)
+            if number == self.slot:
+                rows.append((number, due.isoformat(), self.capture_id, self.failure))
+                break
+            if self.recovered:
+                # A gap between photos rediscovered on disk came from the lock (#489).
+                reason = MISSED_DB_LOCKED
+            elif due < app_start:
+                reason = MISSED_APP_DOWN
+            elif self.database_since is not None and due >= self.database_since:
+                reason = MISSED_DB_LOCKED
+            else:
+                reason = MISSED_PHOTO_SLOW
+            rows.append((number, due.isoformat(), None, reason))
+        return rows
+
+
 class Scheduler:
     """One background thread that takes the running experiment's scheduled photos."""
 
@@ -118,10 +156,9 @@ class Scheduler:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._started_at = datetime.now(UTC)
-        # Slots not yet written to rig.db, which was locked, oldest first: (experiment id,
-        # schedule since, slots). Written after a later photo, and counted as recorded meanwhile,
-        # so no slot's photo is taken twice (#439, #481).
-        self._unwritten: list[tuple[int, str, list]] = []
+        # Oldest first. Count these as recorded meanwhile, so no slot's photo is
+        # taken twice (#439, #481).
+        self._unwritten: deque[_PendingPhoto] = deque()
         # When the last photo's database work began, after its camera work: slots due from then
         # until the next photo were lost to rig.db, not to a slow camera (#481).
         self._database_since: datetime | None = None
@@ -131,20 +168,30 @@ class Scheduler:
         # Work done once after a start, never before the first photo (#489): the rows of photos
         # saved before it without one, in every experiment; and the slots those photos' info files
         # name, which the schedule has not recorded.
-        self._adopt_all_due = True
+        self._archive_scan = captures.adopt_archive_batches()
         self._recover_slots_due = True
+        self._recovery_warned = False
 
     def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            raise RuntimeError("The capture scheduler is already running")
         self._stop.clear()
+        self._recover_slots_due = self._settle_due = True
+        self._recovery_warned = False
+        self._archive_scan = captures.adopt_archive_batches()
+        self._database_since = None
         self._started_at = datetime.now(UTC)
         database.record_app_start(self._started_at.isoformat())
         self._thread = threading.Thread(target=self._run, name="scheduler", daemon=True)
         self._thread.start()
 
-    def stop(self, timeout_s: float | None = None) -> None:
+    def stop(self, timeout_s: float | None = None) -> bool:
+        """Request stop and return whether the last photo and its database work have finished."""
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout_s)
+            return not self._thread.is_alive()
+        return True
 
     def _run(self) -> None:
         wait_s = 0.0
@@ -166,20 +213,17 @@ class Scheduler:
         running", though the photos exist. The slot of a photo of the current interval is
         counted too, so that slot's photo is not taken twice."""
         last_slot = max(
-            database.schedule_progress(experiment["id"], sched["since"])["last_slot"],
+            database.last_scheduled_slot(experiment["id"], sched["since"]),
             self._last_unwritten_slot(experiment["id"], sched["since"]),
         )
         named = captures.scheduled_slots_on_disk(
-            experiment, sched["since"], from_day=_due_at(sched, last_slot).date().isoformat()
+            experiment, sched["since"], from_day=_due_at(sched, last_slot).date().isoformat(), after_slot=last_slot
         )
-        named = {slot: due for slot, due in named.items() if slot > last_slot}
         if not named:
             return
-        self._unwritten.append((experiment["id"], sched["since"], [
-            (slot, named[slot], None, None) if slot in named
-            else (slot, _due_at(sched, slot).isoformat(), None, MISSED_DB_LOCKED)
-            for slot in range(last_slot + 1, max(named) + 1)
-        ]))
+        for slot in sorted(named):
+            self._unwritten.append(_PendingPhoto(experiment["id"], sched, last_slot + 1, slot, recovered=True))
+            last_slot = slot
         self._settle_due = True  # the photos are linked to these slots next
 
     def _tick(self) -> float:
@@ -195,35 +239,39 @@ class Scheduler:
             # Stopped with slots not yet written: write them now, no photo is waiting (#481).
             if self._unwritten:
                 self._catch_up(None)
-            elif self._adopt_all_due:
-                self._adopt_everything()  # no schedule to keep: nothing waits for it (#489)
+            elif self._archive_scan is not None:
+                self._scan_archive()
             return CHECK_S
         since = sched["since"]
         if self._recover_slots_due:
             try:
                 self._recover_slots(experiment, sched)
                 self._recover_slots_due = False
-            except Exception:
-                logger.exception("Could not read the slots of the photos already on disk; trying again")
+            except OSError:
+                if not self._recovery_warned:
+                    logger.exception("Could not verify the last scheduled photo on disk. Check storage access.")
+                    self._recovery_warned = True
         last_slot = max(
-            database.schedule_progress(experiment["id"], since)["last_slot"],
+            database.last_scheduled_slot(experiment["id"], since),
             self._last_unwritten_slot(experiment["id"], since),
         )
         slot = _current_slot(sched, datetime.now(UTC))
+        if self._recover_slots_due:
+            # A disk error is not proof of absence. The old process might already
+            # have saved the photo that was due at startup. Retry until that slot
+            # ends. Never let a damaged old day suppress the next new exposure.
+            startup_slot = _current_slot(sched, self._started_at)
+            if startup_slot > last_slot:
+                if slot <= startup_slot:
+                    return CHECK_S
+                self._unwritten.append(_PendingPhoto(
+                    experiment["id"], sched, last_slot + 1, startup_slot, failure=MISSED_RECOVERY_UNCERTAIN
+                ))
+                last_slot = startup_slot
+                logger.error("Could not verify slot %d after restart. Check the saved files.", startup_slot)
+            self._recover_slots_due = False
         if slot > last_slot:
-            # Slots that passed without a photo: due before this scheduler started, the app was
-            # down; due since, the previous photo was still being taken (#62), or, once its camera
-            # work was done, its database work was waiting for rig.db (#481).
-            slots = []
-            for missed in range(last_slot + 1, slot):
-                due = _due_at(sched, missed)
-                if due < self._started_at:
-                    reason = MISSED_APP_DOWN
-                elif self._database_since is not None and due >= self._database_since:
-                    reason = MISSED_DB_LOCKED
-                else:
-                    reason = MISSED_PHOTO_SLOW
-                slots.append((missed, due.isoformat(), None, reason))
+            pending = _PendingPhoto(experiment["id"], sched, last_slot + 1, slot, self._database_since)
             due_at = _due_at(sched, slot).isoformat()
             row_failed = False
             try:
@@ -241,15 +289,15 @@ class Scheduler:
                 # Stop pressed while the photo was taken: it was saved as a rig photo. (A lock on
                 # rig.db that long keeps it in `experiment`, #566.)
                 if (record["experiment"] or {}).get("id") == experiment["id"]:
-                    slots.append((slot, due_at, record["capture_id"], None))
+                    pending.capture_id = record["capture_id"]
                     row_failed = record["capture_id"] is None
                 else:
-                    slots.append((slot, due_at, None, "experiment stopped during the photo"))
+                    pending.failure = "experiment stopped during the photo"
             except Exception as exc:
                 self._database_since = datetime.now(UTC)
                 logger.exception("Scheduled photo for slot %d failed", slot)
-                slots.append((slot, due_at, None, str(exc) or "failed"))
-            self._unwritten.append((experiment["id"], since, slots))
+                pending.failure = str(exc) or "failed"
+            self._unwritten.append(pending)
             images.release_freed_memory()  # the photo's full-size frame is gone (#348)
             last_slot = slot
             # The photo's own row just failed (rig.db locked): every write would wait as long
@@ -257,44 +305,66 @@ class Scheduler:
             if row_failed:
                 self._settle_due = True
             else:
-                self._catch_up(experiment)
+                self._catch_up(experiment, _due_at(sched, last_slot + 1))
         wait_s = (_due_at(sched, last_slot + 1) - datetime.now(UTC)).total_seconds()
         # Between photos, the database work still to do is tried when a full wait for a lock
         # fits before the next photo, so it can never delay it (#481).
-        if (self._unwritten or self._settle_due) and wait_s > settings.LOCK_WAIT_S + CHECK_S:
+        backlog = self._unwritten or self._settle_due or self._archive_scan is not None
+        if backlog and wait_s > settings.LOCK_WAIT_S + CHECK_S:
             self._database_since = datetime.now(UTC)
-            self._catch_up(experiment)
+            self._catch_up(experiment, _due_at(sched, last_slot + 1))
             wait_s = (_due_at(sched, last_slot + 1) - datetime.now(UTC)).total_seconds()
         return max(0.0, min(wait_s, CHECK_S))
 
     def _last_unwritten_slot(self, experiment_id: int, since: str) -> int:
-        return max(
-            (s[0] for eid, s_since, slots in self._unwritten if (eid, s_since) == (experiment_id, since) for s in slots),
-            default=0,
-        )
+        for pending in reversed(self._unwritten):
+            if pending.experiment_id == experiment_id and pending.sched["since"] == since:
+                return pending.slot
+        return 0
 
-    def _catch_up(self, experiment: dict | None) -> None:
+    def _catch_up(self, experiment: dict | None, next_due: datetime | None = None) -> None:
         """The database work after a photo: write the slots not yet written, oldest first, then,
         for a running `experiment`, add and link the photos saved while rig.db was locked. A
         failure is logged and tried again later; it never stops a photo (#481)."""
         try:
             while self._unwritten:
-                database.record_scheduled_photos(*self._unwritten[0])
-                self._unwritten.pop(0)
+                pending = self._unwritten[0]
+                batch = pending.batch(self._started_at)
+                database.record_scheduled_photos(pending.experiment_id, pending.sched["since"], batch)
+                pending.first += len(batch)  # advance only after commit, so a lock retries this batch
+                if pending.first > pending.slot:
+                    self._unwritten.popleft()
+                if self._unwritten and next_due is not None and datetime.now(UTC) >= next_due:
+                    return  # the next photo takes priority over writing a long backlog
             if experiment is not None:
-                self._adopt_everything()
                 self._settle_unlinked(experiment)
                 self._settle_due = False
+                self._scan_archive(next_due)
         except Exception:
             self._settle_due = True
             logger.exception("Could not write to rig.db after the photo; trying again later")
 
-    def _adopt_everything(self) -> None:
-        """Once after a start: add the rows of photos in every experiment that lack one (#489).
-        Raises while rig.db is locked, and is tried again at the next catch-up."""
-        if self._adopt_all_due:
-            captures.adopt_all_unrecorded_photos()
-            self._adopt_all_due = False
+    def _scan_archive(self, next_due: datetime | None = None) -> None:
+        """One pass per start. Yield between batches to keep an old experiment's
+        archive from delaying today's photos or a Stop. A single batch can still
+        wait for disk I/O or a database lock. Never hold the lock between ticks."""
+        if self._archive_scan is None:
+            return
+        deadline = time.monotonic() + min(0.25, CHECK_S)
+        while not self._stop.is_set():
+            if next_due is not None and (next_due - datetime.now(UTC)).total_seconds() <= CHECK_S:
+                return
+            try:
+                next(self._archive_scan)
+            except StopIteration:
+                self._archive_scan = None
+                return
+            except Exception:
+                # An exception closes a Python generator. Restart the scan on retry.
+                self._archive_scan = captures.adopt_archive_batches()
+                raise
+            if time.monotonic() >= deadline:
+                return
 
     @staticmethod
     def _settle_unlinked(experiment: dict) -> None:
@@ -314,6 +384,6 @@ class Scheduler:
         adopted = captures.adopt_unrecorded_photos(experiment, days)
         database.link_unlinked_slots(
             experiment["id"], experiment["interval_s"], not_found=MISSED_NOT_FOUND,
-            photo_paths=adopted.slots,
+            photo_paths=adopted.slots, manual_paths=adopted.manual_paths,
             unreadable=adopted.unreadable, unreadable_reason=MISSED_RECORD_UNREADABLE,
         )

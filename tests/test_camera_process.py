@@ -16,7 +16,7 @@ from npec_rig.camera import (
     CameraStuckError,
     CameraUnavailableError,
 )
-from npec_rig.camera_process import FRAME_DIR, FRAME_PREFIX, ProcessBackend
+from npec_rig.camera_process import FRAME_PREFIX, ProcessBackend, frame_directory
 from npec_rig.captures import take_photo
 
 pytestmark = pytest.mark.unit
@@ -27,7 +27,12 @@ FAST = {"default_time_limit_s": 0.4, "time_limits": {"capture_full_res": 0.6}, "
 
 
 @pytest.fixture(autouse=True)
-def _fresh_health():
+def _fresh_health(monkeypatch):
+    # These fault-window tests need a *known* boot. A non-Linux test host supplies
+    # neither /proc's boot ID nor CLOCK_BOOTTIME. The rig reads both from Linux.
+    if not hasattr(time, "CLOCK_BOOTTIME"):
+        monkeypatch.setattr(health, "_boot_id", lambda: "synthetic-boot")
+        monkeypatch.setattr(health, "_uptime_s", time.monotonic)
     health._reset_for_tests()
     yield
     health._reset_for_tests()
@@ -54,18 +59,18 @@ def _wait_until(predicate, timeout_s=15.0):
     return False
 
 
-def _own_frame_files():
-    return [p for p in FRAME_DIR.glob(f"{FRAME_PREFIX}*.raw")]
+def _own_frame_files(pid):
+    return list(frame_directory().glob(f"{FRAME_PREFIX}{pid}-*.raw"))
 
 
 def test_calls_and_frames_cross_to_the_app(backend):
     """A full frame comes back through shared memory, intact, and its file is removed."""
-    before = set(_own_frame_files())
+    before = set(_own_frame_files(backend.pid))
     array, metadata = backend.capture_full_res()
     assert array.shape == (MAIN_SIZE[1], MAIN_SIZE[0], 3)
     assert array[0, 0, 1] == 180
     assert set(metadata) >= {"LensPosition", "ExposureTime"}
-    assert set(_own_frame_files()) == before
+    assert set(_own_frame_files(backend.pid)) == before
     backend.set_lens_position(6.04)
     assert backend.get_lens_position() == 6.04
     assert backend.capture_preview_array().shape[2] == 4
@@ -147,7 +152,7 @@ def test_a_working_camera_is_reported_attached(backend):
 
 
 def test_missing_camera_software_raises_import_error(switches):
-    """Only missing camera software lets camera._default_backend fall back to synthetic."""
+    """Missing camera software is reported separately from a missing device."""
     with open(switches["fail_open_file"], "w") as f:
         f.write("missing")
     with pytest.raises(ImportError):
@@ -289,3 +294,65 @@ def test_failed_opens_are_rows_and_say_when_a_reboot_is_needed(switches):
         assert "could not be opened" in failed[0]["detail"]
     finally:
         b.close()
+
+
+def test_missing_camera_software_never_saves_a_test_pattern(monkeypatch, switches):
+    from npec_rig import captures
+    from npec_rig.settings import db_path
+
+    # Exercise the normal camera selection path with a child reporting a missing library.
+    with open(switches["fail_open_file"], "w") as f:
+        f.write("missing")
+
+    class MissingSoftware(ProcessBackend):
+        def __init__(self, _name):
+            super().__init__("synthetic", switches, **FAST)
+
+    monkeypatch.setattr(camera_process, "ProcessBackend", MissingSoftware)
+    monkeypatch.delenv("NPEC_RIG_SYNTHETIC_CAMERA")
+    monkeypatch.delenv("NPEC_RIG_REPLAY_PHOTOS", raising=False)
+    monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(db_path().parent / "missing-camera"))
+    with pytest.raises(CameraUnavailableError, match="picamera2"):
+        take_photo("capture")
+    assert health.camera_health()["state"] == health.CAMERA_FAILED_TO_REOPEN
+    assert not list(captures.photos_root().rglob("*.jpg"))
+
+
+def test_a_lens_timeout_after_exposure_keeps_the_frame_and_sensor_values(backend, switches, monkeypatch, tmp_path):
+    from npec_rig import captures, database
+
+    monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    CameraManager.set_instance(CameraManager(backend))
+    restored = threading.Event()
+    backend.set_restart_listener(restored.set)
+    with open(switches["hang_file"], "w") as f:
+        f.write("get_lens_position")
+    _, record = take_photo("capture")
+    assert captures.photo_file(record["path"]).is_file()
+    assert record["lens_position"] is None
+    assert "lens_read_error" in record
+    assert database.captures_by_path([record["path"]])[record["path"]]["lens_position"] == (
+        record["sensor_metadata"]["LensPosition"]
+    )
+    assert restored.wait(15.0)
+
+
+def test_a_partial_frame_is_removed_even_while_the_camera_process_lives(monkeypatch, tmp_path):
+    import errno
+
+    import numpy as np
+
+    class InterruptedFrame(np.ndarray):
+        def tofile(self, stream):
+            stream.write(b"partial frame")
+            raise OSError(errno.ENOSPC, "shared memory full")
+
+    monkeypatch.setattr(camera_process, "frame_directory", lambda: tmp_path)
+    frame = np.zeros(camera_process.FRAME_FILE_MIN_BYTES, dtype=np.uint8)
+    with pytest.raises(OSError, match="shared memory full"):
+        camera_process._encode(frame.view(InterruptedFrame), 1)
+    assert not list(tmp_path.iterdir())
+    encoded = camera_process._encode(frame, 2)
+    assert (os.stat(encoded[1]).st_mode & 0o777) == 0o600
+    assert np.array_equal(camera_process._decode(encoded), frame)
+    assert not list(tmp_path.iterdir())

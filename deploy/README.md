@@ -1,5 +1,10 @@
 # Running the rig as a service
 
+For the isolated engineering candidate, use [the installation, upgrade and rollback
+guide](../docs/field-release.md) on an approved spare. The published deployment
+workflow below describes the existing fleet. Preserve each unit's camera settings
+and data paths. See [optional team email](../docs/monitoring.md).
+
 `npec-rig.service` starts the web console at boot and restarts it whenever it exits, so a
 running experiment carries on after a reboot or a crash (#62). The experiment's state is in
 `rig.db`, and the scheduler takes the next scheduled photo from the experiment's start time.

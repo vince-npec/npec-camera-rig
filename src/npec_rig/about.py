@@ -6,7 +6,6 @@ the page as titled cards of rows, so a new card (manuals, documents) is a new en
 import functools
 import re
 from datetime import datetime, timedelta, timezone
-import shutil
 import socket
 import subprocess
 from pathlib import Path
@@ -15,7 +14,6 @@ from npec_rig import database, health, validation
 from npec_rig.calibration_store import load_current_calibration
 from npec_rig.camera import CameraManager
 from npec_rig.captures import read_uptime_s
-from npec_rig.settings import db_path
 
 _CHECKOUT = Path(__file__).parent
 
@@ -56,7 +54,6 @@ def facts() -> dict:
     current = validation.current_session(artifact.frame_stem) if artifact else None
     starts = database.app_starts("")
     running = database.running_experiment()
-    disk = shutil.disk_usage(db_path().parent)
     headroom = health.disk_status()
     camera = health.camera_health()
     return {
@@ -66,8 +63,8 @@ def facts() -> dict:
         "camera": {"state": camera["state"], "detail": camera["detail"]},
         "ai_accelerator": any(Path("/dev").glob("hailo*")),
         "disk": {
-            "free_bytes": disk.free, "total_bytes": disk.total,
-            **{k: headroom[k] for k in ("bytes_per_day", "days_left", "level", "level_reason")},
+            **{k: headroom[k] for k in ("free_bytes", "total_bytes", "bytes_per_day", "days_left",
+                                         "level", "level_reason", "split_volumes")},
         },
         "pi_up_s": read_uptime_s(),
         "app_started_at": starts[-1] if starts else None,
@@ -103,6 +100,8 @@ def _disk_left(disk: dict) -> dict:
              if disk["level"] != "ok" and disk["level_reason"] == "bytes"
              else f"About {days:,.0f} days at the last day's rate" if days is not None
              else "No files written in the last day")
+    if disk.get("split_volumes"):
+        value = f"{disk['free_bytes'] / 1e9:.1f} GB free on the tightest volume. Check each drive."
     return {"label": "Disk space left", "value": value, "status": _DISK_CHIPS[disk["level"]]}
 
 

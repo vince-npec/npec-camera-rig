@@ -171,6 +171,10 @@ def _make_test_dir(name: str) -> str:
     return path
 
 
+# Never inherit the service's real mail file or replay folder, even for an
+# explicitly selected hardware test. Delivery tests inject their own fake.
+for key in ("NPEC_RIG_EMAIL_FILE", "NPEC_RIG_REPLAY_PHOTOS", "NPEC_RIG_PROFILE", "NPEC_RIG_VIEW"):
+    os.environ.pop(key, None)
 os.environ["NPEC_RIG_PHOTOS_DIR"] = _make_test_dir("photos")
 os.environ["NPEC_RIG_EXPERIMENTS_DIR"] = _make_test_dir("experiments")
 os.environ["NPEC_RIG_CALIBRATION_DIR"] = _make_test_dir("calibration")
@@ -216,7 +220,8 @@ def _started_by_a_test(name: str) -> bool:
     one still running when the next test begins is on that test's database (/code-review on
     #576). The Growth tab's build (`growth-<experiment>`, routes/data.py, #613) is started by a
     request too and reads rig.db in windows until it is done."""
-    return name in ("tray-reader", "scheduler", "reprocess") or name.startswith(("export-", "growth-"))
+    return (name in ("tray-reader", "scheduler", "reprocess", "health-observer", "storage-rate", "alert-email")
+            or name.startswith(("export-", "growth-")))
 
 
 @pytest.fixture(autouse=True)

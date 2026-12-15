@@ -93,7 +93,7 @@ def test_setup_page_has_auto_exposure_with_its_warning_and_steppers():
 
 
 # The lens correction on the Setup page (#599). Seam (Aaron, 2026-12-11): GET /setup says
-# "Standard lens, no correction" by default, and the model, its date and residual when one is set.
+# "Standard lens, no correction" on the standard table, and the model, its date and residual when one is set.
 # Misses the layout, which Aaron checks in a browser.
 
 def _install_lens_model(name: str, **changes) -> None:
@@ -112,7 +112,8 @@ def _install_lens_model(name: str, **changes) -> None:
     (folder / f"{name}.json").write_text(json.dumps(model))
 
 
-def test_setup_page_says_a_standard_lens_has_no_correction():
+def test_setup_page_says_a_standard_lens_has_no_correction(monkeypatch):
+    monkeypatch.setenv("NPEC_RIG_PROFILE", "table")
     page = TestClient(app).get("/setup").text
 
     assert "Standard lens, no correction" in page

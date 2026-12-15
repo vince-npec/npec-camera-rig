@@ -2,11 +2,13 @@
 
 import logging
 import sqlite3
+from collections import Counter
 
 import cv2
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+from PIL import Image
 
 from npec_rig import dark_runs, database, exclusions, images, photo_tags, tray_readings
 from npec_rig.camera import array_to_jpeg
@@ -182,19 +184,36 @@ def _placement_json(tray: dict | None) -> dict | None:
     return {"found": tray["found"], "warnings": gallery_overlay_warnings(tray["warnings"])}
 
 
+PHOTO_UNREADABLE = "This photo could not be read. Check the original file and storage."
+
+
+def _gallery_tags(path: str) -> list[TagDetection]:
+    # Reprocess can still use stored tags after a photo is removed. Gallery opens a
+    # marked copy of the original, so a saved analysis alone cannot satisfy this tap.
+    _require_photo(path)
+    try:
+        return photo_tags.photo_tags_for(path)
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise HTTPException(409, PHOTO_UNREADABLE) from exc
+
+
 @router.get("/api/captures/tags/{path:path}")
 def api_photo_tags(path: str) -> list[dict]:
     """The tags in gallery photo `path`: each one's ID, role (tray, calibration, corner or other)
     and centre in full-size pixels. A tray tag also has its `placement`: how its tray was found
     and its warnings (#331), from the photo's tray reading, which is saved first when the photo
-    has not been read (#222); None when the photo cannot be read for trays."""
-    tags = photo_tags.photo_tags_for(path)
+    has not been read (#222); None when the photo cannot be read for trays. A repeated tray ID
+    gets its number of sightings even without calibration. Repeated sheet IDs are normal."""
+    tags = _gallery_tags(path)
+    counts = Counter(d.tag_id for d in tags if d.tag_id in TRAY_ID_RANGE)
     trays = _saved_trays(path)
     out = []
     for d in tags:
         entry = {"id": d.tag_id, "role": _tag_role(d.tag_id), "centre_px": [round(d.centre[0]), round(d.centre[1])]}
         if entry["role"] == "tray":
             entry["placement"] = _placement_json(_tray_of(d, trays))
+            if counts[d.tag_id] > 1:
+                entry["sightings"] = counts[d.tag_id]
         out.append(entry)
     return out
 
@@ -224,16 +243,15 @@ def gallery_overlay_warnings(warnings: list[str]) -> list[str]:
 
 @router.get("/gallery/image/tags/{path:path}")
 def gallery_tags_image(path: str) -> Response:
-    """Photo `path` at the screen copy's size with every tag outlined, each tag but a tray
-    tag labelled with its ID, and each tray of the photo's reading (#331): its outline found in
+    """Photo `path` at the screen copy's size with every tag outlined, each tag without a
+    tray label given its ID, and each tray of the photo's reading (#331): its outline found in
     the photo, named by its tag or "No tag" and the table location it lies in (#332), with its
     warnings (`gallery_overlay_warnings`), or a cross where a tag was seen with no tray found
     around it. Searches the photo for tags first if not yet done, but draws only a tray reading
     already saved: the tag list (`api_photo_tags`) is what reads the photo, so one tap never reads
     the 64MP photo twice (review of #334). The tags and trays are part of the image's inputs, so
     it is drawn again whenever either changes."""
-    _require_photo(path)  # 404 for a deleted photo, whose tags photo_tags still knows (#287)
-    found = photo_tags.photo_tags_for(path)
+    found = _gallery_tags(path)
     tags = [{"id": d.tag_id, "corners": [list(c) for c in d.corners]} for d in found]
     trays = [
         {"id": t["tray_id"], "outline": t["outline_px"], "centre": t["centre_px"], "found": t["found"],
@@ -272,19 +290,23 @@ def _require_photo(path: str) -> None:
         raise HTTPException(404, f"photo {path} not found")
 
 
-def _render_gallery_image(inputs: dict) -> bytes:
+def _gallery_frame(inputs: dict) -> tuple[np.ndarray, float]:
     found = photo_file(inputs["photo"])
     if found is None:
         raise HTTPException(404, f"photo {inputs['photo']} not found")
-    image, _scale = images.reduced_frame(found, inputs["width"])
+    try:
+        return images.reduced_frame(found, inputs["width"])
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise HTTPException(409, PHOTO_UNREADABLE) from exc
+
+
+def _render_gallery_image(inputs: dict) -> bytes:
+    image, _scale = _gallery_frame(inputs)
     return array_to_jpeg(image)
 
 
 def _render_gallery_green_image(inputs: dict) -> bytes:
-    found = photo_file(inputs["photo"])
-    if found is None:
-        raise HTTPException(404, f"photo {inputs['photo']} not found")
-    image, _scale = images.reduced_frame(found, inputs["width"])
+    image, _scale = _gallery_frame(inputs)
     mask = ExGSegmenter(inputs["exg_min"]).segment(image)
     tinted = image.astype(np.float32)
     tinted[mask] = 0.4 * tinted[mask] + 0.6 * np.array(_PLANT_COLOUR, dtype=np.float32)
@@ -338,14 +360,11 @@ def _tray_labels(inputs: dict) -> list[tuple[np.ndarray | None, np.ndarray, list
 
 def _render_gallery_tags_image(inputs: dict) -> bytes:
     """Outlines each tag on the reduced copy, a thick line for a tray tag and a thin one for the
-    others, each other tag with its ID beside it. Each tray found in the photo gets its outline,
+    others. Each tray found in the photo gets its outline,
     with "Tray <id>" or "No tag" and its warnings written at its centre; a tag seen with no tray
-    found around it gets a cross and "Tag <id>, no tray found" (#331): a tray's number is written
-    once, never on its tag as well."""
-    found = photo_file(inputs["photo"])
-    if found is None:
-        raise HTTPException(404, f"photo {inputs['photo']} not found")
-    image, scale = images.reduced_frame(found, inputs["width"])
+    found around it gets a cross and "Tag <id>, no tray found" (#331). Every other tag gets its
+    number beside it, including tray tags with no calibration or reading."""
+    image, scale = _gallery_frame(inputs)
     tags = [(tag["id"], np.array(tag["corners"]) * scale) for tag in inputs["tags"]]
     trays = [
         (None if outline is None else outline * scale, centre * scale, lines, cross)
@@ -360,11 +379,11 @@ def _render_gallery_tags_image(inputs: dict) -> bytes:
     for tag_id, corners in tags:
         points = corners.round().astype(np.int32).reshape(-1, 1, 2)
         cv2.polylines(image, [points], isClosed=True, color=_TAG_COLOUR, thickness=3 if tag_id in TRAY_ID_RANGE else 1)
+    labelled = {tray["id"] for tray in inputs.get("trays", [])}
     with text_layer(image) as layer:
         for tag_id, corners in tags:
-            # A tray tag's number is written once, on its tray's outline or by its cross (Aaron,
-            # 2026-10-30): the tag keeps only its box.
-            if tag_id in TRAY_ID_RANGE:
+            # A tray tag already named on its outline or cross keeps only its box (#331).
+            if tag_id in labelled:
                 continue
             label = str(tag_id)
             top = corners[:, 1].min()
@@ -380,9 +399,12 @@ def _render_gallery_tags_image(inputs: dict) -> bytes:
                 stroke_fill=(0, 0, 0),
             )
         for outline, (x, y), lines, cross in trays:
-            # A cross's words sit below it, clear of the tag's box; a tray's warnings are smaller
-            # than its name.
+            # Move the label above a cross near the lower edge so both lines stay in view.
+            span = 26 * (len(lines) - 1)
             y0 = y + (52 if cross else 0)
+            if cross and y0 + span > image.shape[0] - 8:
+                y0 = y - 36 - span
+            y0 = max(24, min(y0, image.shape[0] - 8 - span))
             for i, line in enumerate(lines):
                 size = 0.8 if i == 0 and outline is not None else 0.6
                 half = text_width(line, size) / 2 + 3  # kept inside the frame, as the tag labels
@@ -393,5 +415,5 @@ def _render_gallery_tags_image(inputs: dict) -> bytes:
 # Bump a recipe's version whenever its renderer would draw the same inputs differently.
 images.register(images.Recipe("gallery_thumb", 1, _render_gallery_image))
 images.register(images.Recipe("gallery_screen", 1, _render_gallery_image))
-images.register(images.Recipe("gallery_tags", 5, _render_gallery_tags_image))
+images.register(images.Recipe("gallery_tags", 6, _render_gallery_tags_image))
 images.register(images.Recipe("gallery_green", 1, _render_gallery_green_image))

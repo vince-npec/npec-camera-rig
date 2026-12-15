@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% set nav_active = "overview" %}
+{% block title_suffix %} — Overview{% endblock %}
+{% block head_extra %}
+<link rel="stylesheet" href="/static/overview.css">
+<script src="/static/overview.js" defer></script>
+{% endblock %}
+{% block breadcrumb %}
+  <h1>Overview</h1>
+  <span class="observed" data-checked>Checking rig…</span>
+  <a class="btn hit monitor-link" href="/alerts">{{ ui.icon("warn") }} Alerts &amp; email <span data-count hidden></span></a>
+{% endblock %}
+{% block content %}
+<div class="dashboard" id="overview">
+  <p data-unavailable>Waiting for the first rig check. Keep this page open.</p>
+  <div data-observation hidden>
+    <div class="summary-grid">
+      <section class="summary-copy" aria-label="Current experiment">
+        <div class="view-label"><span data-profile></span><strong data-demo hidden>Practice</strong></div>
+        <h2 data-name></h2>
+        <p data-mode></p>
+        <div class="moment">
+          <div><span data-last-title>Last scheduled</span><strong data-last></strong><small data-last-date></small></div>
+          <div><span>Next due</span><strong data-next></strong><small data-next-date></small></div>
+        </div>
+        <div data-strip-box>
+          <div class="strip" data-strip aria-hidden="true"></div>
+          <p data-slots></p>
+        </div>
+        <div data-start hidden>{{ ui.link_button("Open Experiments", "/experiments", "primary", "experiments") }}</div>
+      </section>
+      <a class="photo-preview hit" href="/gallery" aria-label="Open photos in Capture">
+        <img alt="Latest saved capture" hidden>
+        <span class="blank-view" data-blank>{{ ui.icon("capture") }}<span data-blank-text>No photo yet</span></span>
+        <span class="photo-label"><span data-photo-time></span>{{ ui.icon("next") }}</span>
+      </a>
+    </div>
+    <div class="metrics">
+      <div>{{ ui.icon("capture") }}<div><span>Camera</span><strong data-camera></strong><small data-camera-detail></small></div></div>
+      <div>{{ ui.icon("overview") }}<div><span>Tray IDs</span><strong data-ids></strong><small data-read></small></div></div>
+      <div>{{ ui.icon("storage") }}<div><span>Storage</span><strong data-free></strong><small data-rate></small></div></div>
+    </div>
+    <p class="shelf-note" data-limits hidden></p>
+    <a class="attention hit" data-attention href="/alerts" hidden>{{ ui.icon("warn") }}<span></span>{{ ui.icon("next") }}</a>
+    <p class="monitor-fine" data-check></p>
+  </div>
+  <div class="stack">
+    {% call ui.help("How to start and check a run") %}
+      <p>Match the rig name to the chamber. Confirm the camera view in <b>Setup</b> before placing the trays. Keep spare prints out of sight and all corner tags uncovered.</p>
+      <p>For a table with blue trays, lock focus at tray height, calibrate with flat measured sheets and validate with the door closed. Use three counted rounds at least ten minutes apart. Recheck after moving the rig, changing height or refocusing.</p>
+      <p>In <b>Experiments</b>, enter the name and tray height before the first start. Choose 1–6 minutes under <b>Photo every</b>. Zero means manual captures only. Press <b>Set up</b>, then <b>Start</b> on the saved row. Confirm the first scheduled photo appears here.</p>
+      <p>Open <b>Capture</b> and use <b>Tags</b> to compare printed IDs. <b>Info</b> explains exclusions and coverage. A saved photo can still be unsuitable for measurement. A missing record needs investigation before deciding that a photo was lost.</p>
+      <p>At the end, use <b>Experiments → Stop</b>. In <b>Data → Export</b> copy the data and every photo part off the rig. Verify your copy before considering Purge.</p>
+    {% endcall %}
+    {% call ui.help("Which tags and trays can I use?") %}
+      <p>Use a different printed 36h11 ID for each tray in the chamber. For a 4 × 5 tray (1–75), leave A1 empty for the tag. A 2 × 2 (76–150) has a fixed corner tag and four pots. The first photo defines its orientation. Move the tag with the tray.</p>
+      <p>One-pot trays (151–225), black pots with discs (226–250) and other trays (251–299) do not have per-cell readings. A black or grey tray can have a readable ID and no area. A tag identifies a tray, never a plant height.</p>
+      <p>On a wide-angle shelf, check each view separately. The fitted lens model is not applied to measurements. Use photographs and verify tags manually. Do not rely on table area bands or copy a table calibration.</p>
+    {% endcall %}
+  </div>
+</div>
+{% endblock %}

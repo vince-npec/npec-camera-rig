@@ -23,6 +23,8 @@ import os
 import pickle
 import queue
 import signal
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -133,11 +135,28 @@ def _make_backend(name: str, kwargs: dict) -> CameraBackend:
     raise ValueError(f"unknown camera backend {name!r}")
 
 
+def frame_directory() -> Path:
+    """The Pi always uses shared memory. Synthetic child-process tests on non-Linux hosts
+    without /dev/shm use a private folder beside their temporary rig.db."""
+    return FRAME_DIR if sys.platform.startswith("linux") else db_path().parent / ".camera-frames"
+
+
 def _encode(value: object, req_id: int, index: int = 0) -> tuple:
     if isinstance(value, np.ndarray) and value.nbytes >= FRAME_FILE_MIN_BYTES:
-        path = FRAME_DIR / f"{FRAME_PREFIX}{os.getpid()}-{req_id}-{index}.raw"
-        value.tofile(path)
-        return ("frame", str(path), value.shape, value.dtype.str)
+        folder = frame_directory()
+        if folder != FRAME_DIR:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        prefix = f"{FRAME_PREFIX}{os.getpid()}-{req_id}-{index}-"
+        tmp = tempfile.NamedTemporaryFile(dir=folder, prefix=prefix, suffix=".raw", delete=False)
+        try:
+            with tmp:
+                value.tofile(tmp)
+        except BaseException:
+            # ENOSPC can leave almost a full frame behind. While this program lives the
+            # orphan sweep must skip its files, so each subsequent call would fail too.
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
+        return ("frame", tmp.name, value.shape, value.dtype.str)
     if isinstance(value, tuple):
         return ("tuple", tuple(_encode(v, req_id, i) for i, v in enumerate(value)))
     return ("value", value)
@@ -188,8 +207,8 @@ def _child_main(conn, parent_pid: int, name: str, kwargs: dict, pid_file: str | 
         try:
             if method not in _METHODS:
                 raise ValueError(f"not a camera call: {method!r}")
-            result = getattr(backend, method)(*args)
-            conn.send((req_id, "ok", _encode(result, req_id)))
+            # Do not keep a 190 MB return value alive until the *next* call finishes.
+            conn.send((req_id, "ok", _encode(getattr(backend, method)(*args), req_id)))
         except Exception as exc:
             conn.send((req_id, "err", _picklable(exc)))
 
@@ -211,15 +230,24 @@ def _decode(payload: tuple) -> object:
 
 
 def _pid_alive(pid: int) -> bool:
+    if not sys.platform.startswith("linux"):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except (PermissionError, OverflowError):
+            return True
+        return True
     return Path(f"/proc/{pid}").exists()
 
 
 def sweep_frame_files() -> None:
     """Remove frame files left by a camera program that no longer runs (ended mid-transfer). A
     file of a program still running belongs to another app on this Pi and is left alone."""
-    if not FRAME_DIR.is_dir():
+    folder = frame_directory()
+    if not folder.is_dir():
         return
-    for path in FRAME_DIR.glob(f"{FRAME_PREFIX}*.raw"):
+    for path in folder.glob(f"{FRAME_PREFIX}*.raw"):
         try:
             pid = int(path.name[len(FRAME_PREFIX) :].split("-")[0])
         except ValueError:
@@ -286,8 +314,8 @@ class _Launcher:
 
 class ProcessBackend(CameraBackend):
     """Stands in for a camera backend running in its own program. Raises ImportError when the
-    camera software is not installed (camera._default_backend falls back to synthetic then);
-    every other failure to open is reported in health.py and retried."""
+    camera software is not installed (camera._default_backend reports it unavailable).
+    Transient open failures are reported in health.py and retried."""
 
     def __init__(
         self,

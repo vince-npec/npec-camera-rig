@@ -74,12 +74,11 @@ def _places(details: dict) -> dict[str, Place]:
 def _latest_photo(experiment_id: int) -> dict | None:
     """The newest photo of the table: the experiment's latest still, or the latest check's photo
     when that is newer. Where each tray lies now is read from it."""
-    stills = database.captures_for_experiment(experiment_id)
-    still = stills[-1] if stills else None
+    still = database.newest_photo(experiment_id)
     check = database.latest_tray_layout(experiment_id, "check")
     if check is not None and (still is None or check["details"]["taken_at"] > still["taken_at"]):
         return {"id": check["capture_id"], "path": check["details"]["photo"], "taken_at": check["details"]["taken_at"]}
-    return None if still is None else {"id": still["id"], "path": still["path"], "taken_at": still["taken_at"]}
+    return still
 
 
 @router.get("/randomize", response_class=HTMLResponse)

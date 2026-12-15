@@ -171,6 +171,84 @@ def test_an_export_cut_off_by_a_restart_is_marked_failed() -> None:
     assert database.get_export(export["id"])["error"].startswith("the app restarted")
 
 
+def test_a_leftover_partial_zip_that_cannot_be_removed_does_not_block_startup(monkeypatch, caplog):
+    experiment = _stopped_experiment_with_photos(0)
+    export = database.create_export(experiment["id"], now=exports._now())
+    leftover = captures.experiments_root() / experiment["folder"] / "exports" / "sample_part00.zip.building"
+    leftover.parent.mkdir(parents=True, exist_ok=True)
+    leftover.write_bytes(b"partial")
+    unlink = type(leftover).unlink
+
+    def refuse(path, *args, **kwargs):
+        if path == leftover:
+            raise PermissionError("could not unlink")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(leftover), "unlink", refuse)
+    assert exports.fail_unfinished_exports() == 1
+    assert leftover.name in caplog.text
+    assert database.get_export(export["id"])["error"].startswith("the app restarted")
+    assert _client().get(f"/api/exports/{export['id']}/parts/0").status_code == 409
+
+
+def test_a_failed_export_status_does_not_repeat_the_read_that_failed(monkeypatch):
+    experiment = _stopped_experiment_with_photos(1)
+    export = database.create_export(experiment["id"], now=exports._now())
+
+    def broken(*args, **kwargs):
+        raise OSError("the photo list could not be read")
+
+    monkeypatch.setattr(database, "captures_for_experiment", broken)
+    exports._build(export["id"], threading.Event())
+    status = exports.export_with_parts(export["id"])
+    assert "photo list could not be read" in status["error"]
+    assert status["parts"][0]["bytes"] == 0
+
+
+@pytest.mark.parametrize("retry", ["status", "stop", "new", "list"])
+def test_a_lock_that_outlasts_both_the_build_and_its_failure_cannot_strand_the_export(monkeypatch, retry):
+    import sqlite3
+    from contextlib import closing
+
+    from npec_rig import settings
+
+    experiment = _stopped_experiment_with_photos(1)
+    before = _experiment_files(experiment)
+    export = database.create_export(experiment["id"], now=exports._now())
+    monkeypatch.setattr(settings, "LOCK_WAIT_S", 0.01)
+    with closing(sqlite3.connect(database.db_path())) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        # A writer blocks saving both the file list and the failed status.
+        exports._build(export["id"], threading.Event())
+        assert database.unfinished_export()["id"] == export["id"]
+    if retry == "status":
+        exports.export_with_parts(export["id"])
+    elif retry == "stop":
+        exports.stop_export(export["id"])
+    elif retry == "list":
+        assert _client().get("/api/experiments").status_code == 200
+    if retry != "new":
+        assert _experiment_files(experiment) == before
+        assert database.unfinished_export() is None
+    fresh = exports.start_export(experiment["id"])
+    assert fresh["id"] != export["id"]
+    assert "locked" in database.get_export(export["id"])["error"]
+
+
+def test_a_worker_that_could_not_start_does_not_block_the_next_export(monkeypatch):
+    experiment = _stopped_experiment_with_photos(1)
+
+    def failed_start(thread):
+        raise RuntimeError("no worker resources")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(threading.Thread, "start", failed_start)
+        failed = exports.start_export(experiment["id"])
+    assert "no worker resources" in failed["error"]
+    assert failed["id"] not in exports._builds
+    assert exports.start_export(experiment["id"])["id"] != failed["id"]
+
+
 def test_an_error_reading_the_fixed_photo_list_still_marks_the_export_failed() -> None:
     """#482 review: the fixed photo list and the photo-part packing are read before the try block
     that marks a failed build. An error there must still fail the export, not leave it stuck
@@ -914,6 +992,27 @@ def _experiment_files(experiment: dict) -> set[str]:
     return {str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file() and "/stills/" not in f"/{p.relative_to(folder)}"}
 
 
+def test_stop_during_photo_only_packing_finishes_the_current_pair_and_publishes_nothing(monkeypatch):
+    experiment = _stopped_experiment_with_photos(3)
+    before = _experiment_files(experiment)
+    export = database.create_export(experiment["id"], now=exports._now(), data=False, photos=True)
+    stop = threading.Event()
+    seen = []
+    relative = exports._stills_relative
+
+    def request_stop(path, folder):
+        seen.append(path)
+        stop.set()
+        return relative(path, folder)
+
+    monkeypatch.setattr(exports, "_stills_relative", request_stop)
+    exports._build(export["id"], stop)
+    assert len(seen) == 1
+    assert database.get_export(export["id"])["error"] == "it was stopped"
+    assert database.export_part_files(export["id"], 1) == []
+    assert _experiment_files(experiment) == before
+
+
 def test_stop_ends_the_build_and_leaves_no_file() -> None:
     """#437: Cancel in the browser left production building for half an hour, and only a
     restart ended it. Stop ends the build, the export says it was stopped, and no part-built file
@@ -1212,3 +1311,62 @@ def test_a_photo_saved_while_rig_db_was_locked_is_in_the_export_started_after_it
 
     rows = list(csv.DictReader(io.StringIO(files["captures.csv"].decode())))
     assert sorted(r["path"] for r in rows) == sorted([first["path"], late["path"]])
+
+
+def test_renaming_a_stopped_experiment_keeps_all_zip_parts_in_the_original_folder():
+    experiment = _stopped_experiment_with_photos(1)
+    export = export_built(_client(), experiment["id"])
+    captures.update_experiment(experiment["id"], name="Renamed long after the export")
+    assert exports.export_with_parts(export["id"])["parts"] == export["parts"]
+    for part in export["parts"]:
+        name, size, chunks = exports.part_download(export["id"], part["n"])
+        top = name.rsplit("_part", 1)[0]
+        assert top.startswith("drought_")
+        with zipfile.ZipFile(io.BytesIO(b"".join(chunks))) as zf:
+            assert all(entry.startswith(top + "/") for entry in zf.namelist())
+
+
+def test_new_export_replaces_its_predecessor_and_keeps_unrelated_files():
+    experiment = _stopped_experiment_with_photos(1)
+    now = exports._now()
+
+    def build():
+        export = database.create_export(experiment["id"], now=now)
+        exports._build(export["id"], threading.Event())
+        return exports.zip_path(database.get_export(export["id"]))
+
+    first = build()
+    unrelated = first.with_name("archived_part00.zip")
+    unrelated.write_bytes(b"separate backup")
+    second = build()
+    assert first != second and second.is_file()
+    assert not first.exists()
+    assert unrelated.read_bytes() == b"separate backup"
+
+
+def test_data_export_and_reprocess_of_the_same_experiment_cannot_overlap_in_either_order():
+    experiment = _stopped_experiment_with_photos(0)
+    other = _stopped_experiment_with_photos(0)
+    eid = experiment["id"]
+    export = database.create_export(eid, now="a", data=True)
+    refused = _client().post(f"/api/experiments/{eid}/reprocess", json={"confirm": eid})
+    assert refused.status_code == 409
+    assert "export" in refused.json()["detail"].lower()
+    database.fail_export(export["id"], now="b", error="it was stopped")
+
+    database.create_reprocess_run(eid, total=0, started_at="c")
+    refused = _client().post(f"/api/experiments/{eid}/export", json={"data": True, "photos": False})
+    assert refused.status_code == 409
+    assert "Reprocess" in refused.json()["detail"]
+    assert database.create_export(other["id"], now="d")["experiment_id"] == other["id"]
+
+
+def test_export_readme_and_experiment_json_agree_after_an_interrupted_metadata_write():
+    import json
+
+    experiment = _stopped_experiment_with_photos(0)
+    folder = captures.experiments_root() / experiment["folder"]
+    (folder / "experiment.json").write_text('{"state":"running"}')
+    _export, files = _unzipped(experiment["id"])
+    assert json.loads(files["experiment.json"]) == experiment
+    assert "PARTIAL EXPORT" not in files["README.txt"].decode()

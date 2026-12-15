@@ -4,17 +4,21 @@ The Purge dialog says "N photos have no record" when the rig has photo files on 
 database does not list. Purge deletes the whole experiment folder, so these photos are lost with it.
 This page says what those files are, how to read them and how to copy them off the rig first.
 
-Purge is not blocked by this warning. It is your decision whether the photos are worth copying.
+Back up and verify the whole folder before considering Purge. A warning about individual
+damaged files can be overridden. A failed storage scan needs investigation and another scan
+before an ordinary purge. See the [export and recovery checks](archive-performance.md).
 
 ## Why a photo has no record
 
 The rig saves a photo to disk first and writes its row in the database (`rig.db`) after. If the
 database is busy for longer than the rig waits, the photo is kept and its row is added later. The
 rig adds missing rows when it starts, when an experiment is stopped, before an export and before a
-Purge. A photo is still without a row after all of these when its info file cannot be read: it is
-empty or damaged, as after a power cut.
+Purge. Missing, unreadable or conflicting metadata and obviously truncated JPEGs can prevent
+automatic recovery. A later write failure can also leave a photo waiting for another scan.
 
-Photos without a row are not in the Gallery and not in an export.
+The **Capture** gallery lists JPEG files by their original names, including photos without a
+database row. Their readings and metadata may be missing. A photo without a row is absent
+from the export. Keep the original folder until you have checked your copies.
 
 ## What the rig keeps for each photo
 
@@ -49,7 +53,10 @@ It is a text file. Open it in any text editor. The main fields:
 An older photo may lack some fields. The meaning of every field in an export is in the export's
 `README.txt`.
 
-If the file is empty or damaged, the `.jpg` is still good: the time it was taken is in its file name.
+If the info file is damaged, the JPEG may still be readable. Open the copy and check it before
+relying on it. Its name records the rig clock time, which can be wrong after a power cut.
+Preserve incomplete pairs and hidden temporary files separately. Do not assign their readings
+to other photos. See [capture reliability](capture-reliability.md) for what the rig can recover.
 
 ## Copy the photos off the rig
 
@@ -73,9 +80,12 @@ The copy leaves the rig's files where they are.
 
 ## Which photos are the ones without a record
 
-An export's `captures.csv` has one line for each photo with a record, in its `path` column. A photo
-in the copied `stills` folder whose name is not in `captures.csv` is one without a record.
+An export's `captures.csv` lists each included photo in the `file` column. A JPEG in the copied
+`stills` folder missing from that list may lack a row or may have arrived after the export
+started. Check the newest complete export for this stopped experiment and preserve the original
+until you can account for each photo.
 
 ## Then
 
-Check that the copy opens, then Purge. Purge deletes the folder on the rig, and nothing brings it back.
+Verify that the copies open and that you have every expected file. Only then consider Purge.
+Purge permanently deletes the experiment folder on the rig.

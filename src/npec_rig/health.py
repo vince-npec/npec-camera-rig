@@ -115,7 +115,7 @@ def utc_now(moment: datetime | None = None) -> str:
 def _uptime_s() -> float | None:
     try:
         return round(time.clock_gettime(time.CLOCK_BOOTTIME), 2)
-    except OSError:
+    except (OSError, AttributeError):
         return None
 
 
@@ -312,10 +312,15 @@ def camera_fault_check() -> dict:
     return _fault_check(fault, restart)
 
 
+def camera_state() -> dict:
+    """The camera worker's latest state, without a query of its fault history."""
+    with _lock:
+        return dict(_camera)
+
+
 def camera_health() -> dict:
     """The camera part of the rig's health, for the status line and the fleet endpoint (#82)."""
-    with _lock:
-        snapshot = dict(_camera)
+    snapshot = camera_state()
     fault, restart, restarts = _restarts()
     check = _fault_check(fault, restart)
     return {
@@ -354,14 +359,17 @@ def _bytes_written_since(root: Path, since: float, skip: set[Path]) -> int:
         try:
             with os.scandir(stack.pop()) as entries:
                 for e in entries:
-                    if e.is_dir(follow_symlinks=False):
-                        stack.append(Path(e.path))
-                    elif e.is_file(follow_symlinks=False):
-                        if e.name in names and Path(e.path).resolve() in skip:
-                            continue
-                        st = e.stat(follow_symlinks=False)
-                        if st.st_mtime >= since:
-                            total += st.st_size
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(Path(e.path))
+                        elif e.is_file(follow_symlinks=False):
+                            if e.name in names and Path(e.path).resolve() in skip:
+                                continue
+                            st = e.stat(follow_symlinks=False)
+                            if st.st_mtime >= since:
+                                total += st.st_size
+                    except FileNotFoundError:  # atomic rename during a scan
+                        continue
         except FileNotFoundError:  # deleted while the folder was read (a purge, #63)
             continue
     return total
@@ -375,6 +383,10 @@ def disk_headroom(root: Path, free_bytes: int, now: float) -> dict:
     db = db_path()
     skip = {p.resolve() for p in (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm"))}
     per_day = _bytes_written_since(root, now - DISK_RATE_WINDOW_S, skip) * 86400.0 / DISK_RATE_WINDOW_S
+    return _headroom_at_rate(free_bytes, per_day)
+
+
+def _headroom_at_rate(free_bytes: int, per_day: float) -> dict:
     days = free_bytes / per_day if per_day else None
     days_level = (
         "ok" if days is None
@@ -400,20 +412,46 @@ def disk_headroom(root: Path, free_bytes: int, now: float) -> dict:
 # scan, 2026-11-13), so the figure is worked out at most once per DISK_CACHE_S per folder.
 DISK_CACHE_S = 600.0
 _disk_lock = Lock()
-_disk_cache: dict[Path, tuple[float, dict]] = {}
+_scan_lock = Lock()
+_disk_cache: dict[tuple[Path, ...], tuple[float, float]] = {}
 
 
-def disk_status() -> dict:
-    """Disk headroom of the data folder (the one holding rig.db, /var/lib/npec-rig on a rig),
-    with the free space `df` reports for it."""
-    root = db_path().parent
+def _volumes():
+    """Watch configured photo roots as well as rig.db, including separate mounts."""
+    from npec_rig import captures
+
+    roots = {p.resolve() for p in (db_path().parent, captures.photos_root(), captures.experiments_root())}
+    return {p: (p.stat().st_dev, shutil.disk_usage(p)) for p in roots if p.is_dir()}
+
+
+def disk_status(*, refresh: bool = True) -> dict:
+    """Always recheck free bytes. Only the estimate of recent writes can be cached."""
+    volumes = _volumes()
+    device, usage = min(volumes.values(), key=lambda item: item[1].free)
+    split = any(d != device for d, _ in volumes.values())
+    # Avoid double-counting nested folders. A single projected rate is misleading
+    # when the database and photos are on different volumes.
+    roots = tuple(sorted(p for p in volumes if all(parent not in volumes for parent in p.parents)))
     with _disk_lock:
-        cached = _disk_cache.get(root)
-        if cached and time.monotonic() - cached[0] < DISK_CACHE_S:
-            return cached[1]
-        result = disk_headroom(root, shutil.disk_usage(root).free, time.time())
-        _disk_cache[root] = (time.monotonic(), result)
-        return result
+        cached = _disk_cache.get(roots)
+    if refresh and not split and (not cached or time.monotonic() - cached[0] >= DISK_CACHE_S):
+        with _scan_lock:
+            with _disk_lock:
+                cached = _disk_cache.get(roots)
+            if not cached or time.monotonic() - cached[0] >= DISK_CACHE_S:
+                rate = sum(disk_headroom(p, 0, time.time())["bytes_per_day"] for p in roots)
+                with _disk_lock:
+                    if len(_disk_cache) >= 16:
+                        _disk_cache.pop(next(iter(_disk_cache)))
+                    cached = _disk_cache[roots] = (time.monotonic(), rate)
+    age = time.monotonic() - cached[0] if cached else None
+    valid = not split and cached and age < DISK_CACHE_S * 2
+    if refresh:
+        # A long directory walk must not publish the old free byte count.
+        _, usage = min(_volumes().values(), key=lambda item: item[1].free)
+    result = _headroom_at_rate(usage.free, cached[1] if valid else 0)
+    return {**result, "rate_age_s": round(age) if valid else None,
+            "total_bytes": usage.total, "split_volumes": split}
 
 
 def _reset_for_tests() -> None:

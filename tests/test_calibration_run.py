@@ -238,3 +238,56 @@ def test_a_second_print_of_a_corner_tag_does_not_stand_in_for_a_covered_one(
     assert result["gate_failed"] is True
     assert result["error"].startswith("3 of 4 corner tags detected")
     assert calibration_store.list_calibrations() == []
+
+
+@pytest.mark.parametrize("duplicate_in_preview,also_missing_one", [(True, False), (False, False), (False, True)])
+def test_a_duplicate_corner_tag_never_becomes_the_new_baseline(duplicate_in_preview, also_missing_one, monkeypatch, tmp_path):
+    from npec_rig import calibration_run, calibration_store, photo_tags
+    from tests.web.tag_scenes import CALIBRATION_TAGS, FOUR_CORNER_TAGS
+
+    monkeypatch.setenv("NPEC_RIG_CALIBRATION_DIR", str(tmp_path / "calibration"))
+    monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    repeated = FOUR_CORNER_TAGS[0]
+
+    def detect(frame):
+        extra = [repeated] if duplicate_in_preview or frame.shape[2] == 3 else []
+        corners = FOUR_CORNER_TAGS[:-1] if extra and also_missing_one else FOUR_CORNER_TAGS
+        return CALIBRATION_TAGS + corners + extra
+
+    monkeypatch.setattr(photo_tags, "detect_tags", detect)
+    result = calibration_run.run(override_focus_gate=True)
+    assert "duplicate" in result["error"].lower()
+    assert str(repeated.tag_id) in result["error"]
+    if duplicate_in_preview:
+        assert result["gate_failed"] and not result["overridable"]
+    assert "artifact_path" not in result and "frame_path" not in result
+    assert calibration_store.list_calibrations() == []
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_calibration_never_uses_a_later_lens_position_after_processing(fails, monkeypatch, tmp_path):
+    from npec_rig import calibration_run, calibration_store, captures, photo_tags
+    from npec_rig.camera import CameraManager, CameraUnavailableError
+    from tests.web.tag_scenes import CALIBRATION_TAGS, FOUR_CORNER_TAGS
+
+    monkeypatch.setenv("NPEC_RIG_CALIBRATION_DIR", str(tmp_path / "calibration"))
+    monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    monkeypatch.setattr(photo_tags, "detect_tags", lambda frame: CALIBRATION_TAGS + FOUR_CORNER_TAGS)
+    positions = iter([6.3, 7.1])
+
+    def after_exposure():
+        position = next(positions)
+        if position == 6.3 and fails:
+            raise CameraUnavailableError("lens read timed out")
+        return position
+
+    monkeypatch.setattr(CameraManager.instance(), "get_lens_position", after_exposure)
+    result = calibration_run.run(override_focus_gate=True)
+    photo, = captures.list_recent_captures()
+    if fails:
+        assert "lens position" in result["error"]
+        assert calibration_store.list_calibrations() == []
+    else:
+        assert result["lens_position"] == photo["lens_position"] == 6.3
+        assert calibration_store.load_current_calibration().lens_position == 6.3

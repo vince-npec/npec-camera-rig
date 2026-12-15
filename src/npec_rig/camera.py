@@ -80,8 +80,8 @@ STREAM_LOCK_TIMEOUT = 2.0
 
 
 class CameraBusyError(RuntimeError):
-    """Raised by a streaming frame grab (preview_jpeg, roi_crop_jpeg) that could not acquire
-    _call_lock within STREAM_LOCK_TIMEOUT. Callers should skip the frame, not block on it."""
+    """A stream timed out on the camera lock, or another full-size still is in progress.
+    Skip a stream frame. For an operator request, show why they should try later."""
 
 
 class CameraFaultError(RuntimeError):
@@ -764,10 +764,8 @@ _REPLAY_ADVICE = "Fix the setting (deploy/test-bench-replay.conf), then restart 
 
 def _default_backend() -> CameraBackend:
     """The replay camera when NPEC_RIG_REPLAY_PHOTOS is set (a test bench, #279), else the real
-    camera, in its own program (camera_process.py, #51). Falls back to the synthetic
-    camera only when the camera software (picamera2) is not installed. A camera that is installed
-    but does not open is a fault the status line shows, never a silent switch to synthetic frames
-    that would be saved as if they were photos."""
+    camera, in its own program (camera_process.py, #51). Only an explicit test setting may
+    supply synthetic frames: a missing system package must never put patterns in an experiment."""
     replay = os.environ.get("NPEC_RIG_REPLAY_PHOTOS")
     if replay:
         # Never a quiet fall back to another camera: a test bench set to replay must not save
@@ -789,8 +787,10 @@ def _default_backend() -> CameraBackend:
     try:
         return ProcessBackend("picamera2")
     except ImportError as exc:
-        logger.warning("No camera software installed (%s); using synthetic backend", exc)
-        return SyntheticBackend()
+        return UnavailableBackend(
+            f"Camera software unavailable ({exc}).",
+            "Check python3-picamera2 and the system Python environment, then restart the app.",
+        )
     except Exception as exc:
         logger.exception("The camera program could not be started")
         return UnavailableBackend(f"The camera program could not be started ({exc}).")

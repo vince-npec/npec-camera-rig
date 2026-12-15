@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
 
-from npec_rig import images, settings
+from npec_rig import images, settings, telemetry
 from npec_rig.camera import AUTOFOCUS_TIMEOUT_S
 
 log = logging.getLogger(__name__)
@@ -35,6 +35,7 @@ def rig_tab_colour() -> str:
 
 # Read on every page, so a colour chosen in Setup shows at once.
 templates.env.globals["rig_name"] = rig_name
+templates.env.globals["rig_view"] = telemetry.profile
 templates.env.globals["rig_tab_colour"] = rig_tab_colour
 
 

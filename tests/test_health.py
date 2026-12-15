@@ -126,3 +126,37 @@ def test_a_file_named_rig_db_elsewhere_is_counted(tmp_path):
     _write(tmp_path / "rig" / "rig.db", GB, hours_ago=2)
     h = health.disk_headroom(tmp_path, free_bytes=100 * GB, now=NOW)
     assert h["bytes_per_day"] == GB
+
+
+def test_a_large_write_is_visible_even_while_the_rate_is_cached(tmp_path, monkeypatch):
+    # Simulate another process filling this volume without consuming the host's free space.
+    import shutil
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(total=100 * GB, free=20 * GB))
+    assert health.disk_status()["level"] == "ok"
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(total=100 * GB, free=GB))
+    current = health.disk_status()
+    assert (current["level"], current["free_bytes"]) == ("red", GB)
+
+
+def test_separate_photo_volume_has_its_own_free_byte_floor(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    main = SimpleNamespace(total=100 * GB, free=70 * GB)
+    external = SimpleNamespace(total=50 * GB, free=2 * GB)
+    monkeypatch.setattr(health, "_volumes", lambda: {
+        tmp_path: (1, main), tmp_path / "experiments": (2, external)})
+    for refresh in (True, False):
+        result = health.disk_status(refresh=refresh)
+        assert result["free_bytes"] == 2 * GB and result["level"] == "red"
+        assert result["days_left"] is None and result["split_volumes"]
+
+
+def test_overlapping_folders_count_each_file_once(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    rig = tmp_path / "rig"
+    rig.mkdir()
+    (rig / "photo.jpg").write_bytes(b"test")
+    usage = SimpleNamespace(total=100 * GB, free=80 * GB)
+    monkeypatch.setattr(health, "_volumes", lambda: {tmp_path: (1, usage), rig: (1, usage)})
+    assert health.disk_status()["bytes_per_day"] == 4

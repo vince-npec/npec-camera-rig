@@ -137,13 +137,21 @@ window.addEventListener("load", () => {
       <dt>Lens</dt><dd>{{ lens }}</dd>
     </dl>
     <div class="card-actions">{{ ui.link_button("Change on Focus & Square", "/setup/focus") }}</div>
-    {#- The lens model that straightens a wide-angle lens's photos (#599), set per rig. -#}
+    {%- set view = rig_view() %}
+    <dl class="readout">
+      <dt>Camera view</dt>
+      <dd>{{ {"table": "Single table", "shelf": "Shelf view", "unspecified": "View unassigned"}[view.profile] }}
+        {%- if view.view %} · {{ view.view }}{% endif %}
+      </dd>
+    </dl>
+    {#- Registering a model does not yet straighten the photos. -#}
     <dl class="readout">
       <dt>Lens correction</dt>
       <dd>
         {%- if lens_in_use.model %}{{ lens_in_use.model_id }}
         {%- elif lens_in_use.model_id %}{{ ui.chip("warn", "Cannot be read") }} {{ lens_in_use.model_id }}
-        {%- else %}Standard lens, no correction{% endif -%}
+        {%- elif view.profile == "table" %}Standard lens, no correction
+        {%- else %}No correction applied. Check the lens on this rig.{% endif -%}
       </dd>
     </dl>
     {%- if lens_in_use.model %}

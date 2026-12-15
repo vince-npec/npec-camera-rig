@@ -130,6 +130,26 @@ def test_older_stored_tags_are_not_used_when_the_photograph_is_there(tmp_path, m
     assert images.stored_tag_detections("2026-09-30/000000_000002") is None
 
 
+def test_an_experiment_still_is_searched_again_after_a_detector_upgrade_only_if_it_exists(tmp_path, monkeypatch) -> None:
+    from npec_rig import photo_tags
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path))
+    source = "experiments/2026-10-01_abcd/stills/2026-10-01/000001_000000"
+    file = tmp_path / (source.removeprefix("experiments/") + ".jpg")
+    file.parent.mkdir(parents=True)
+    Image.new("RGB", (64, 48), "white").save(file)
+    images.store_tag_detections(source, [])
+    found = [square_detection(75, 12, 12, 10)]
+    monkeypatch.setattr(photo_tags, "detect_tags", lambda frame: found)
+    monkeypatch.setattr(images, "TAG_DETECTOR_VERSION", images.TAG_DETECTOR_VERSION + 1)
+
+    assert photo_tags.photo_tags_for(source) == found
+    assert images.stored_tag_detections(source) == found
+    file.unlink()
+    monkeypatch.setattr(images, "TAG_DETECTOR_VERSION", images.TAG_DETECTOR_VERSION + 1)
+    assert photo_tags.photo_tags_for(source) == found
+
+
 def test_two_requests_for_the_same_photographs_tags_search_it_once(tmp_path) -> None:
     path = tmp_path / "capture.jpg"
     Image.new("RGB", (64, 48), "white").save(path)

@@ -70,6 +70,20 @@ def test_only_a_stopped_experiment_can_be_purged() -> None:
         captures.purge_experiment(set_up["id"], confirm="New", override_no_export=True)
 
 
+def test_an_old_recovery_scan_cannot_put_a_capture_back_after_purge() -> None:
+    experiment = _stopped()
+    photo = database.captures_for_experiment(experiment["id"])[0]
+    captures.purge_experiment(experiment["id"], confirm="Drought", override_no_export=True)
+    with pytest.raises(ExperimentError, match="purged"):
+        database.record_capture(
+            taken_at=photo["taken_at"], path=photo["path"], purpose="capture",
+            experiment_id=experiment["id"], calibration=None, validation=None,
+            lens_position=None, focus_locked_at=None, exposure_us=None, analogue_gain=None,
+            flags=[], added_later=True,
+        )
+    assert database.capture_ids(experiment["id"]) == set()
+
+
 def test_the_typed_text_must_match() -> None:
     experiment = _stopped()
     with pytest.raises(ExperimentError, match='you typed "drought", and purging needs exactly "Drought"'):
@@ -482,6 +496,47 @@ def test_purge_succeeds_with_a_photo_never_read_for_trays() -> None:
     assert purged["state"] == "purged"
 
 
+def test_purge_waits_for_a_photo_that_is_still_being_saved():
+    experiment = _stopped()
+    with captures._still_lock:
+        with pytest.raises(ExperimentError, match="still being taken or saved"):
+            captures.purge_experiment(experiment["id"], confirm="Drought", override_no_export=True)
+    assert database.get_experiment(experiment["id"])["state"] == "stopped"
+    assert len(database.capture_ids(experiment["id"])) == 1
+
+
+def test_a_delayed_read_never_attaches_to_another_photo_reusing_a_purged_id():
+    from npec_rig import tray_readings
+
+    experiment = _stopped()
+    [original] = database.captures_for_experiment(experiment["id"])
+    held = tray_readings.Held(original["path"], original, original["id"], "read", [], [], False, True)
+    captures.purge_experiment(experiment["id"], confirm="Drought", override_no_export=True)
+    [replacement] = database.captures_for_experiment(_stopped("Fresh")["id"])
+    assert replacement["id"] == original["id"]
+    with pytest.raises(LookupError, match="photo"):
+        tray_readings.finish_held(held)
+    database.record_tray_read_failure(original["id"], read_at="x", status="read failed", expected_path=original["path"])
+    assert database.tray_readings(replacement["id"]) is None
+
+
+def test_a_purge_between_exclusion_calculation_and_save_cannot_change_a_reused_id(monkeypatch):
+    experiment = _stopped()
+    [original] = database.captures_for_experiment(experiment["id"])
+    save = database.record_exclusions
+
+    def purge_first(rows, **kwargs):
+        captures.purge_experiment(experiment["id"], confirm="Drought", override_no_export=True)
+        [replacement] = database.captures_for_experiment(_stopped("Fresh")["id"])
+        assert replacement["id"] == original["id"]
+        return save(rows, **kwargs)
+
+    monkeypatch.setattr(database, "record_exclusions", purge_first)
+    with pytest.raises(ExperimentError, match="purged"):
+        exclusions.update(original)
+    assert database.exclusion(original["id"]) is None
+
+
 def _photo_file_without_a_row(experiment: dict, *, readable: bool = True) -> str:
     """A photo as the rig saves one while rig.db is locked: its JPEG and info file on disk, no
     row. A copy of the experiment's first photo under a new name; with `readable` False its
@@ -509,6 +564,26 @@ def test_purge_adds_a_missing_row_first_and_so_asks_for_a_new_export() -> None:
     assert refused.status_code == 409
     assert refused.json()["detail"]["reason"] == "photos_added"
     assert database.captures_by_path([path])
+
+
+def test_an_io_error_in_the_final_recovery_scan_stops_purge(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from npec_rig.app import app
+
+    experiment = _stopped()
+    _exported(experiment)
+    path = _photo_file_without_a_row(experiment)
+
+    def interrupted(*args, **kwargs):
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(captures, "adopt_all_unrecorded_photos", interrupted)
+    result = TestClient(app).post(f"/api/experiments/{experiment['id']}/purge", json={"confirm": "Drought"})
+    assert result.status_code == 503
+    assert "try again" in result.json()["detail"]
+    assert database.get_experiment(experiment["id"])["state"] == "stopped"
+    assert captures.photo_file(path).exists()
 
 
 def test_purge_check_counts_the_photos_that_cannot_be_given_a_row_and_purge_still_goes_ahead() -> None:
@@ -557,3 +632,89 @@ def test_purge_check_says_to_try_again_while_rig_db_is_locked(monkeypatch: pytes
     assert response.status_code == 503
     assert "try again" in response.json()["detail"]
     assert database.captures_by_path([path]) == {}  # no row was added
+
+
+@pytest.mark.parametrize("restored", [".jpg", ".json"])
+def test_one_returning_file_blocks_purge_even_if_its_companion_is_still_missing(restored: str) -> None:
+    experiment = _stopped()
+    [photo] = database.captures_for_experiment(experiment["id"])
+    stem = captures.experiments_root() / photo["path"].removeprefix("experiments/")
+    original = stem.with_suffix(restored).read_bytes()
+    for suffix in (".jpg", ".json"):
+        stem.with_suffix(suffix).unlink()
+    _exported(experiment)
+    assert exports.purge_status(experiment["id"])["blocked"] is None
+
+    stem.with_suffix(restored).write_bytes(original)
+    blocked = exports.purge_status(experiment["id"])["blocked"]
+    assert blocked["reason"] == "photos_added"
+    assert blocked["count"] == 1
+
+
+@pytest.mark.parametrize("suffix", [".jpg", ".json"])
+def test_purge_rechecks_the_size_of_a_file_repaired_after_download(suffix):
+    from fastapi.testclient import TestClient
+
+    from npec_rig.app import app
+
+    experiment = _stopped()
+    [photo] = database.captures_for_experiment(experiment["id"])
+    file = captures.photo_file(photo["path"]).with_suffix(suffix)
+    original = file.read_bytes()
+    file.write_bytes(original[:10])
+    _exported(experiment)
+    file.write_bytes(original)
+    # Neither a scripted purge nor the page can discard the recovered original.
+    with pytest.raises(ExperimentError, match="export again"):
+        captures.purge_experiment(experiment["id"], confirm="Drought")
+    response = TestClient(app).post(f"/api/experiments/{experiment['id']}/purge", json={"confirm": "Drought"})
+    assert response.status_code == 409
+    assert "export again" in response.json()["detail"]
+    assert file.read_bytes() == original
+    _exported(experiment)
+    assert captures.purge_experiment(experiment["id"], confirm="Drought")["state"] == "purged"
+
+
+def test_a_late_tray_read_blocks_purge_even_if_the_export_contains_the_photo():
+    experiment = _stopped()
+    export = _exported(experiment)
+    [photo] = database.captures_for_experiment(experiment["id"])
+    database.record_tray_readings(photo["id"], read_at="2099-01-01T00:00:00+00:00", status="read", trays=[])
+    assert exports.purge_status(experiment["id"])["blocked"]["reason"] == "reprocessed"
+    assert database.complete_export(experiment["id"]) is None
+    with pytest.raises(ExperimentError, match="export again"):
+        database.purge_experiment(experiment["id"], now="later", covered_ids={photo["id"]},
+                                  export_started_at=export["started_at"])
+    assert database.get_experiment(experiment["id"])["state"] == "stopped"
+
+
+def test_resuming_and_stopping_even_without_a_new_photo_leaves_an_old_list_of_periods():
+    experiment = _stopped()
+    _exported(experiment)
+    captures.start_experiment(experiment["id"])
+    captures.stop_experiment(experiment["id"])
+    assert exports.purge_status(experiment["id"])["blocked"]["reason"] == "period_changed"
+    assert database.complete_export(experiment["id"]) is None
+    _exported(experiment)
+    assert exports.purge_status(experiment["id"])["blocked"] is None
+
+
+def test_unrecorded_file_arriving_after_the_warning_requires_a_fresh_confirmation():
+    from fastapi.testclient import TestClient
+    from npec_rig.app import app
+
+    experiment = _stopped()
+    _exported(experiment)
+    client = TestClient(app)
+    url = f"/api/experiments/{experiment['id']}/purge"
+    assert client.post(url + "-check").json()["photos_without_row"] == 0
+    path = _photo_file_without_a_row(experiment, readable=False)
+    for stale in ({"confirm": "Drought"}, {"confirm": "Drought", "unrecorded_seen": 0},
+                  {"confirm": "Drought", "override_no_export": True, "unrecorded_seen": 0}):
+        reply = client.post(url, json=stale)
+        assert reply.status_code == 409 and reply.json()["detail"]["reason"] == "unrecorded_changed"
+        assert captures.photo_file(path).exists()
+    with pytest.raises(database.ExperimentError, match="without a record"):
+        captures.purge_experiment(experiment["id"], confirm="Drought")
+    assert client.post(url + "-check").json()["photos_without_row"] == 1
+    assert client.post(url, json={"confirm": "Drought", "unrecorded_seen": 1}).json()["state"] == "purged"

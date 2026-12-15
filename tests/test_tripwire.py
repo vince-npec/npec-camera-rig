@@ -219,3 +219,22 @@ def test_level_readings_thresholds_are_overridable() -> None:
     detections[3] = square_detection(453, 1000, 1000, 104)  # 4% bigger
     readings = corner_level_readings(detections, drift_pct=5.0, fail_pct=10.0)
     assert all(r.status == "ok" for r in readings)
+
+
+def test_a_second_copy_of_a_corner_tag_cannot_be_hidden_by_detection_order() -> None:
+    corners = _corner_detections()
+    baseline = build_corner_baseline(corners)
+    spare = square_detection(450, 700, 600, 100)
+    for seen in ([spare, *corners], [*corners, spare]):
+        result = check_tripwire(baseline, seen)
+        assert result.verdict == "FAIL"
+        assert result.roll_deg is None and result.scale_delta_pct is None
+        assert "450" in result.messages[0]
+        with pytest.raises(ValueError, match="450"):
+            build_corner_baseline(seen)
+
+
+def test_matching_sheet_copies_are_allowed_in_a_corner_check() -> None:
+    # Duplicated printed sheets use 300-449. The four mounted corners must be unique.
+    seen = _corner_detections() + [square_detection(300, x, 500, 60) for x in (100, 800)]
+    assert check_tripwire(build_corner_baseline(seen), seen).verdict == "OK"

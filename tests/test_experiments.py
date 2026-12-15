@@ -287,6 +287,98 @@ def test_the_page_and_its_routes() -> None:
     assert states == {first["id"]: "stopped", second["id"]: "stopped"}
 
 
+@pytest.mark.parametrize("seconds", [None, 60, 90, 7200])
+def test_experiment_editor_same_interval_preserves_schedule_and_history(seconds, monkeypatch) -> None:
+    """Old clients send every field. Metadata edits must not start a new schedule."""
+    from datetime import UTC, datetime, timedelta
+
+    from fastapi.testclient import TestClient
+
+    from npec_rig.app import app
+
+    client = TestClient(app)
+    # Simulate one elapsed interval. The metadata edit happens at the real time.
+    start = datetime.now(UTC) - timedelta(seconds=(seconds or 60) + 1)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(captures, "_now", start.isoformat)
+        experiment = captures.start_experiment(captures.create_experiment(interval_s=seconds)["id"])
+    since = experiment["schedule_since"]
+    if seconds:
+        due = start + timedelta(seconds=seconds)
+        database.record_scheduled_photos(experiment["id"], since, [(1, due.isoformat(), None, "test")])
+    result = client.patch(f"/api/experiments/{experiment['id']}", json={
+        "name": "Trial 1", "notes": "Check lighting", "interval_s": seconds,
+    })
+    assert result.status_code == 200
+    updated = result.json()
+    assert updated["schedule_since"] == since
+    assert updated["interval_s"] == seconds
+    if seconds:
+        assert updated["schedule"]["photos_missed"] == 1
+        assert datetime.fromisoformat(updated["schedule"]["next_photo_at"]) == due + timedelta(seconds=seconds)
+    else:
+        assert updated["schedule"] is None
+    record = captures.experiments_root() / updated["folder"] / "experiment.json"
+    assert json.loads(record.read_text()) == database.get_experiment(experiment["id"])
+
+
+def test_experiment_editor_stale_form_cannot_overwrite_another_screen(monkeypatch) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from fastapi.testclient import TestClient
+
+    from npec_rig.app import app
+
+    client = TestClient(app)
+    start = datetime.now(UTC) - timedelta(seconds=100)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(captures, "_now", start.isoformat)
+        run = captures.start_experiment(captures.create_experiment(interval_s=90)["id"])
+    path = f"/api/experiments/{run['id']}"
+    original = client.get("/api/experiments").json()[0]["edit_token"]
+    # A progress update is not a change to the editor's fields.
+    due = (start + timedelta(seconds=90)).isoformat()
+    database.record_scheduled_photos(run["id"], run["schedule_since"], [(1, due, None, "test")])
+    saved = client.patch(path, json={"notes": "Checked rims", "edit_token": original}).json()
+    assert saved["edit_token"] != original
+    stale = client.patch(path, json={"notes": "Different notes", "interval_s": None, "edit_token": original})
+    assert stale.status_code == 409
+    assert "changed" in stale.json()["detail"]
+    assert database.get_experiment(run["id"]) == {**run, "notes": "Checked rims"}
+    changed = client.patch(path, json={"interval_s": 60, "edit_token": saved["edit_token"]}).json()
+    assert changed["schedule_since"] != run["schedule_since"]
+    assert changed["schedule"]["photos_missed"] == 0
+    assert changed["interval_s"] == 60
+    assert client.patch(path, json={"interval_s": 90, "edit_token": saved["edit_token"]}).status_code == 409
+    assert database.get_experiment(run["id"])["interval_s"] == 60
+    dwell = {"dwell_limit_h": 120, "edit_token": changed["edit_token"]}
+    assert client.patch(path, json=dwell).status_code == 200
+    assert client.patch(path, json={**dwell, "dwell_limit_h": 144}).status_code == 409
+    assert database.get_experiment(run["id"])["dwell_limit_h"] == 120
+
+
+def test_experiment_editor_checks_state_and_allows_only_notes_after_purge() -> None:
+    from fastapi.testclient import TestClient
+
+    from npec_rig.app import app
+
+    client = TestClient(app)
+    created = client.post("/api/experiments", json={"name": "S1", "interval_s": 15}).json()
+    path = f"/api/experiments/{created['id']}"
+    run = client.post(path + "/start").json()
+    assert client.patch(path, json={"notes": "Stale", "edit_token": created["edit_token"]}).status_code == 409
+    client.post(path + "/stop").raise_for_status()
+    assert client.patch(path, json={"interval_s": None, "edit_token": run["edit_token"]}).status_code == 409
+    captures.purge_experiment(created["id"], confirm="S1", override_no_export=True)
+    purged = client.get("/api/experiments").json()[0]
+    result = client.patch(path, json={"notes": "Archived", "edit_token": purged["edit_token"]})
+    assert result.status_code == 200
+    assert result.json()["notes"] == "Archived"
+    assert result.json()["interval_s"] == 15
+    assert client.patch(path, json={"interval_s": 15, "edit_token": result.json()["edit_token"]}).status_code == 409
+    assert not (captures.experiments_root() / run["folder"]).exists()
+
+
 def _reprocessed(client, experiment_id: int) -> dict:
     """Start Reprocess and wait for it to finish; its last progress."""
     import time

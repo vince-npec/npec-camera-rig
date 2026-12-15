@@ -243,3 +243,91 @@ def test_photos_whose_trays_are_not_read_are_left_out_of_visits() -> None:
     exclusions.update(photos[-1])
 
     assert [database.exclusion(p["id"])["name"] for p in photos[10:]] == ["visit", None, None, "visit"]
+
+
+def _append_photo(experiment_id, minute, *, exposure=5000, area=100, tray=1, placement="placed", purpose="capture"):
+    when = (START + minute * MINUTE).isoformat()
+    capture_id = database.record_capture(
+        taken_at=when, path=f"check/{minute}", purpose=purpose, experiment_id=experiment_id, calibration=None,
+        validation=None, lens_position=None, focus_locked_at=None, exposure_us=exposure, analogue_gain=1.0, flags=[])
+    reading = {"tray_id": tray, "slot": None, "a1_corner": None, "placement": placement,
+               "centre_px": [0, 0], "tilt_deg": 0, "margin_mm": None, "area_mm2": area}
+    trays = [reading, reading] if placement == "duplicate" else [reading]
+    database.record_tray_readings(capture_id, read_at=when, status="read", trays=trays)
+    return {"id": capture_id, "experiment_id": experiment_id}
+
+
+def test_an_append_keeps_old_decisions_but_backfills_visits_and_retracts_them_on_a_ramp():
+    experiment = captures.create_experiment(name="Tail")["id"]
+    for minute in range(120):
+        last = _append_photo(experiment, minute)
+    exclusions.update(last)
+    first = database.exclusion(1)
+
+    # The visit marks four lit photos apart fill their gap. A new light ramp then takes
+    # the second mark out of visit detection and the gap has to reopen.
+    for minute in range(120, 125):
+        exclusions.update(_append_photo(experiment, minute, area=400 if minute in (120, 124) else 100,
+                                        exposure=6000 if minute == 124 else 5000))
+    assert [r["name"] for r in database.experiment_exclusions(experiment)][120:] == ["visit"] * 5
+    exclusions.update(_append_photo(experiment, 125, exposure=7000))
+    assert [r["name"] for r in database.experiment_exclusions(experiment)][120:] == [
+        "visit", None, None, "light changing", "light changing", "light changing"]
+    assert database.exclusion(1) == first
+
+
+def test_long_night_sparse_history_and_an_older_reread_use_the_whole_needed_history():
+    experiment = captures.create_experiment(name="Dawn")["id"]
+    for minute in range(10):
+        _append_photo(experiment, minute)
+    for minute in range(10, 100):
+        dark = _append_photo(experiment, minute, exposure=256_000)
+    exclusions.update(dark)
+    first = database.exclusion(1)
+    exclusions.update(_append_photo(experiment, 100, exposure=256_000))
+    assert database.exclusion(1) == first
+    assert database.exclusion(101)["name"] == "lights off"
+
+    # The ten lit observations before the night are still the tray's usual level.
+    bright = _append_photo(experiment, 101, area=400)
+    exclusions.update(bright)
+    assert database.exclusion(bright["id"])["name"] == "visit"
+    # An old reading gets replaced, with the same read timestamp, before the next
+    # append. Only nine earlier lit readings now exist. No visit can be called.
+    database.record_tray_readings(1, read_at=START.isoformat(), status="no trays found", trays=[])
+    exclusions.update(_append_photo(experiment, 102))
+    assert database.exclusion(bright["id"])["name"] is None
+
+
+def test_a_failed_exclusion_transaction_is_repaired_on_the_next_read():
+    import sqlite3
+    from contextlib import closing
+
+    experiment = captures.create_experiment(name="Repair")["id"]
+    for minute in range(70):
+        photo = _append_photo(experiment, minute)
+    exclusions.update(photo)
+    previous = database.exclusion(photo["id"])
+    interrupted = _append_photo(experiment, 70, placement="two tags in one outline")
+    with closing(sqlite3.connect(database.db_path())) as db:
+        db.execute("CREATE TRIGGER stop_save BEFORE INSERT ON exclusion WHEN NEW.capture_id=71 "
+                   "BEGIN SELECT RAISE(ABORT, 'interrupted'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="interrupted"):
+            exclusions.update(interrupted)
+        db.execute("DROP TRIGGER stop_save")
+    assert database.exclusion(photo["id"]) == previous
+    assert database.exclusion(interrupted["id"]) is None
+    exclusions.update(_append_photo(experiment, 71))
+    assert database.exclusion(interrupted["id"])["name"] == "visit"
+
+
+def test_an_adopted_older_photo_joins_the_ramp_at_its_capture_time():
+    experiment = captures.create_experiment(name="Adopted")["id"]
+    for minute in range(100):
+        photo = _append_photo(experiment, minute, exposure=5000 if minute < 5 else 7000)
+    exclusions.update(photo)
+    assert database.exclusion(5)["name"] is None
+    adopted = _append_photo(experiment, 4.5, exposure=6000)
+    exclusions.update(adopted)
+    assert [database.exclusion(c)["name"] for c in [4, 5, adopted["id"], 6, 7]] == [
+        None, "light changing", "light changing", "light changing", None]

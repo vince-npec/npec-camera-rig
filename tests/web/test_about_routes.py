@@ -59,17 +59,26 @@ def test_api_about_reports_no_experiment_when_none_is_running():
     assert TestClient(app).get("/api/about").json()["experiment"] is None
 
 
-def test_api_about_reports_the_software_and_the_rig():
-    import socket
+def _expected_git(*args):
+    """Check against Git in a checkout, or the explicit no-history state in a source ZIP."""
     import subprocess
     from pathlib import Path
 
     import npec_rig
-    from npec_rig import database
 
     checkout = Path(npec_rig.__file__).parent
-    commit = subprocess.run(["git", "-C", str(checkout), "rev-parse", "--short", "HEAD"],
-                            capture_output=True, text=True, check=True).stdout.strip()
+    probe = subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True)
+    if not (checkout.parents[1] / ".git").exists() and probe.returncode == 128:
+        return None
+    probe.check_returncode()
+    return probe.stdout.strip()
+
+
+def test_api_about_reports_the_software_and_the_rig():
+    import socket
+    from npec_rig import database
+
+    commit = _expected_git("rev-parse", "--short", "HEAD")
     client = TestClient(app)
 
     body = client.get("/api/about").json()
@@ -80,21 +89,19 @@ def test_api_about_reports_the_software_and_the_rig():
     camera = client.get("/camera/health").json()
     assert body["camera"] == {"state": camera["state"], "detail": camera["detail"]}
     assert 0 < body["disk"]["free_bytes"] <= body["disk"]["total_bytes"]
-    assert body["pi_up_s"] > 0
+    import time
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        assert body["pi_up_s"] > 0
+    else:
+        # A rehearsal on macOS cannot report the Linux boot clock.
+        assert body["pi_up_s"] is None
     assert isinstance(body["ai_accelerator"], bool)
 
 
 def test_api_about_reports_the_release_version():
     """Version number and commit together (#427): git's own name for this commit from the release
     tags, "v0.1.0" on a release, "v0.1.0-5-g1a2b3c4" five commits after it."""
-    import subprocess
-    from pathlib import Path
-
-    import npec_rig
-
-    release = subprocess.run(["git", "-C", str(Path(npec_rig.__file__).parent), "describe", "--tags",
-                              "--always", "--match", "v*"], capture_output=True, text=True,
-                             check=True).stdout.strip()
+    release = _expected_git("describe", "--tags", "--always", "--match", "v*")
 
     body = TestClient(app).get("/api/about").json()
 
@@ -102,10 +109,6 @@ def test_api_about_reports_the_release_version():
 
 
 def test_about_page_shows_each_section_and_its_values(isolated_calibration_dir):
-    import subprocess
-    from pathlib import Path
-
-    import npec_rig
     from tests.helpers import TABLE_STEM, stored_validation, table_calibration
 
     table_calibration()
@@ -115,16 +118,18 @@ def test_about_page_shows_each_section_and_its_values(isolated_calibration_dir):
     client.post("/focus/lock")
     made = client.post("/api/experiments", json={"name": "potato 3"}).json()
     client.post(f"/api/experiments/{made['id']}/start")
-    commit = subprocess.run(["git", "-C", str(Path(npec_rig.__file__).parent), "rev-parse", "--short",
-                             "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    commit = _expected_git("rev-parse", "--short", "HEAD")
 
     page = client.get("/about")
 
     assert page.status_code == 200
     for title in ("Software", "Rig", "Running", "Focus", "Calibration and validation"):
         assert f">{title}</h3>" in page.text
-    assert commit in page.text
-    assert client.get("/api/about").json()["version"]["release"] in page.text
+    if commit is None:
+        assert "Not known (not a git checkout)" in page.text
+    else:
+        assert commit in page.text
+        assert client.get("/api/about").json()["version"]["release"] in page.text
     assert "Locked" in page.text and "6.30" in page.text
     assert 'datetime="2027-01-01T00:00:00+00:00"' in page.text  # calibration made
     assert 'datetime="2027-01-01T02:00:00+00:00"' in page.text  # validation completed

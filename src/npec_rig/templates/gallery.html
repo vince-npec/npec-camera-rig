@@ -5,6 +5,14 @@
 
 {% block head_extra %}
 <style>
+  #capture-status { flex: 1 1 240px; overflow-wrap: anywhere; }
+  .gallery-nav .btn, .gallery-head .btn {
+    white-space: normal; overflow-wrap: anywhere; max-width: 100%; min-width: 0;
+  }
+  @media (max-width: 700px) {
+    .gallery-nav { position: static; }
+    .gallery-nav .btn, .gallery-head .btn { padding-inline: 8px; }
+  }
   /* Nights (#419): the lights-off hours and photos the gallery leaves out, each shown as one
      striped box with a moon and a word, so it never reads as a photo or by colour alone. New
      classes because no existing one marks hidden content; colours are the site's tokens, and
@@ -29,12 +37,22 @@
   /* A night's hours or photos, in the gallery's own grid, until hidden. */
   .night-photos { display: contents; }
   .night-photos[hidden] { display: none; }
+  .gallery-item [data-trays], .gallery-item [data-tags-list] {
+    color: var(--fg-2); font-size: 0.9rem; word-break: normal; overflow-wrap: anywhere;
+  }
+  :is(.gallery-item, .panel-layer) .chip {
+    max-width: 100%; box-sizing: border-box; white-space: normal; border-radius: var(--radius);
+  }
+  :is(.gallery-item, .panel-layer) .chip .ui-icon { flex: none; }
+  .gallery-item [data-tags-list].duplicate { color: var(--warn); font-weight: 700; }
 </style>
 {% endblock %}
 
 {% block content %}
-  <h2>Capture</h2>
-  <div class="row">{{ ui.button("Capture", "primary", id="capture-btn") }}</div>
+  <div class="row">
+    {{ ui.button("Capture", "primary", id="capture-btn") }}
+    <span id="capture-status" role="status" aria-atomic="true">Manual photos go to the running experiment, or to the rig folder if none is running.</span>
+  </div>
 
   <div class="row gallery-head">
     <h2>Photos</h2>
@@ -164,7 +182,7 @@
     }
 
     function recordText(record) {
-      if (!record) return "No database record (taken before the database existed)";
+      if (!record) return "No database record for this photo.";
       return `Database record ${record.id}: ${record.purpose}, `
         + `experiment ${record.experiment_id ?? "none"}, `
         + `calibration ${stemText(record.calibration)}, `
@@ -213,7 +231,9 @@
       if (dark && trays.status !== "read") return `<div>${darkLine}</div>`;
       if (trays.status === "no trays found") return "<div>No trays found: no tray and no tag in this photo, as when the lights are off.</div>";
       if (trays.status !== "read") return `<div>Trays: not placed, ${TRAY_STATUS[trays.status] ?? trays.status}.</div>`;
-      const lines = dark ? [darkLine, trayCountText(trays)] : [trayCountText(trays)];
+      const shared = notCounted(trays);
+      const lines = dark ? [darkLine] : [];
+      lines.push(trayCountText(trays, shared));
       lines.push(...trays.trays.map(trayFoundLine));
       const measured = dark ? [] : trays.trays.filter((t) => t.area_mm2 !== null && t.area_mm2 !== undefined);
       // A move is a tray's centre leaving its table location (#332): NW NM NE along the top of
@@ -224,8 +244,7 @@
       }
       // Trays whose areas do not count in this photo: two carrying one tag (#302), or two in one
       // slot (#315).
-      const shared = notCounted(trays);
-      if (shared && dark) lines.push(shared);
+      if (shared && !measured.length) lines.push(shared);
       // Plant area per tray (#75): green pixels inside the tray outline at the local scale, with
       // the band of the validation slot nearest the tray (#76).
       let table = "";
@@ -240,7 +259,7 @@
             `<div data-area-view="${ui.esc(m.key)}"${m.key === chosen ? "" : " hidden"}>${areaView(measured, m)}</div>`).join("");
         }
       } else if (trays.trays.length && !dark) {
-        lines.push("Plant area: not worked out for this photo.");
+        lines.push(tagsOnly(trays) ? "No blue tray outline found. No area measured." : "No plant areas for this photo.");
       }
       return lines.map((line) => `<div>${line}</div>`).join("") + table + notSeenHtml(trays);
     }
@@ -345,7 +364,15 @@
         + cols.map((col) => `<th>${col}</th>`).join("") + `</tr></thead><tbody>${body}</tbody></table>`;
     }
 
-    function trayCountText(trays) {
+    const tagsOnly = (trays) => trays.trays.length > 0 && trays.trays.every((t) => t.found === "tag only");
+
+    function trayCountText(trays, shared) {
+      // A shared outline can have two entries. A duplicate ID can represent two
+      // physical trays or just a spare print. Neither gives a reliable tray count.
+      if (shared || tagsOnly(trays)) {
+        const ids = new Set(trays.trays.map((t) => t.tray_id).filter((id) => id != null));
+        return `${ids.size} distinct tray ID${ids.size === 1 ? "" : "s"} seen.` + (shared ? " Check the tags and outlines." : "");
+      }
       // A reading from before #331 placed every tray from its tag and says nothing of the photo.
       if (!trays.trays.some((t) => t.found)) return `Trays found: ${trays.trays.length}.`;
       const n = outlined(trays).length;
@@ -356,13 +383,17 @@
     // One line per tray in Info: its name, how it was found, and each warning as a chip (a word
     // and a shape, never colour alone).
     function trayFoundLine(t) {
-      // The warning chips say "no tag" and "tag seen, tray not found in the photo" themselves.
+      if (t.found === "tag only") {
+        const warnings = (t.warnings ?? []).filter((w) => w !== "tag seen, tray not found in the photo");
+        return `Tag ${t.tray_id} seen${t.location ? " in " + t.location : ""}. `
+          + ["No tray outline", ...warnings].map((w) => ui.chip("warn", w)).join(" ");
+      }
       const name = t.tray_id === null ? "Tray" : `Tray ${t.tray_id}`;
-      const how = { "photo + tag": ": found in the photo, named by its tag", "photo, no tag": ": found in the photo",
-        "tag only": "" }[t.found] ?? ": placed from its tag";
+      const how = { "photo + tag": ": found in the photo, named by its tag", "photo, no tag": ": found in the photo" }[t.found]
+        ?? ": placed from its tag";
       const warnings = (t.warnings ?? []).map((w) => ui.chip("warn", w)).join(" ");
       const location = t.location ? ` In ${t.location}.` : "";  // the table location it lies in (#332)
-      return `${name}${how}${how ? "." : ""}${location} ${warnings}`;
+      return `${name}${how}.${location} ${warnings}`;
     }
 
     // The card's one tray line; the full reading is under Info.
@@ -371,11 +402,18 @@
       if (!trays) return "Trays: not read yet. Tap Tags to read it.";
       if (trays.exclusion === "lights off") return "Lights off. No plant areas.";
       if (trays.status === "no trays found") return "No trays found.";
+      if (trays.status === "no calibration") return "No calibration. Tap Tags to check IDs.";
       if (trays.status !== "read") return "Trays: not placed. Info says why.";
       const missing = missingLine(trays);
-      if (EXCLUDED[trays.exclusion]) return `${EXCLUDED[trays.exclusion].card}. Areas not counted.` + missing;
       const shared = notCounted(trays);
+      // Two IDs in one outline can itself trigger a visit exclusion. Show the actionable reason too.
+      if (EXCLUDED[trays.exclusion]) {
+        return (shared ? ui.chip("warn", "Check tray IDs") + "<br>" + shared + " " : "")
+          + `${EXCLUDED[trays.exclusion].card}. Areas not counted.` + missing;
+      }
       const moved = trays.moved.length ? (missing ? " Moved trays, see Info." : " Changes, see Info.") : "";
+      if (shared) return ui.chip("warn", "Check tray IDs") + "<br>" + shared + missing + moved;
+      if (tagsOnly(trays)) return ui.chip("warn", "Tags only") + "<br>No area measured." + missing + moved;
       const n = outlined(trays).length;
       const untagged = trays.trays.filter((t) => t.found === "photo, no tag").length;
       const seen = trays.trays.length - n;
@@ -384,7 +422,7 @@
         ...(seen ? [`${seen} ${seen === 1 ? "tag" : "tags"} with no tray`] : []),
       ];
       return `Trays found: ${n}.` + (checks.length ? ` ${ui.chip("warn", `${checks.join(", ")}, see Info.`)}` : "")
-        + (shared ? ` ${shared}` : "") + missing + moved;
+        + missing + moved;
     }
 
     // The card's warning for trays found earlier but not in this photo (#318); Info names them.
@@ -396,7 +434,14 @@
     // Why trays' areas are not counted, each reason once, as sentences: "2 trays carry tag 1."
     // (#302), "2 trays in one place." (#315, #332).
     function notCounted(trays) {
-      return [...new Set(trays.trays.flatMap((t) => t.not_counted ?? []))].map((r) => `${ui.esc(r)}.`).join(" ");
+      const reasons = new Set(trays.trays.flatMap((t) => t.not_counted ?? []));
+      // Keep the stored/exported reason intact. A stray print also trips this check.
+      return [...reasons].map((r) => {
+        const duplicate = /^(\d+) trays carry tag (\d+)$/.exec(r);
+        if (!duplicate) return ui.esc(r) + ".";
+        const [, count, id] = duplicate;
+        return `Tag ${id} appears ${count === "2" ? "twice" : count + " times"}.`;
+      }).join(" ");
     }
 
     // What Info shows for each card, by path: the photo, its tray reading and, after Tags, its tags.
@@ -425,7 +470,7 @@
           <div class="row" style="flex-wrap: nowrap"><button type="button" class="btn hit" style="flex: 1; min-width: 0; padding: 0 8px" data-tags="${item.path}">Tags</button>
             <button type="button" class="btn hit" style="flex: 1; min-width: 0; padding: 0 8px" data-info="${item.path}">Info</button></div>
           <button type="button" class="btn hit" style="width: 100%; margin-top: 24px" data-green="${item.path}">Green</button>
-          <p data-tags-list hidden></p>
+          <p data-tags-list role="status" hidden></p>
         </div>`;
     }
 
@@ -446,12 +491,12 @@
     async function showInfo(path) {
       const card = cards.get(path);
       let trayLines = null;
-      if (card.item.record && card.trays && !card.full) {
+      if (card.item.record && !card.full) {
         try {
           const r = await fetch(`/api/captures/trays/${path}`);
           if (!r.ok) throw new Error(r.statusText);
           card.trays = await r.json();
-          card.full = true;
+          card.full = Boolean(card.trays);
         } catch (err) {
           trayLines = "<div>Trays: could not be loaded. Tap Info to try again.</div>";
         }
@@ -461,7 +506,8 @@
       const lines = [`<p>${dayLabel(taken)} ${localTime(taken)}</p>`, `<p>${recordText(item.record)}</p>`];
       if (item.record) lines.push(trayLines ?? traysHtml(trays, item.record.purpose));
       if (item.uptime) lines.push(`<p>${uptimeText(item.uptime)}</p>`);
-      if (item.flags && item.flags.length) {
+      if (item.lens_read_error) lines.push(`<p class="gallery-flag">${ui.esc(item.lens_read_error)}</p>`);
+      if (Array.isArray(item.flags) && item.flags.length) {
         lines.push(`<p class="gallery-flag">Not covered by the validation bands: ${ui.esc(item.flags.join("; "))}</p>`);
       }
       if (clockUnset(item)) {
@@ -494,15 +540,27 @@
       return runs.map(([a, b]) => (b - a >= 2 ? `${a} to ${b}` : a === b ? `${a}` : `${a}, ${b}`)).join(", ");
     }
 
+    const uniqueIds = (tags) => [...new Set(tags.map((tag) => tag.id))].sort((a, b) => a - b);
+
+    function duplicateTagText(tags) {
+      const repeated = uniqueIds(tags.filter((tag) => tag.sightings > 1));
+      if (!repeated.length) return "";
+      return `Duplicate tray ID${repeated.length === 1 ? "" : "s"} ${idRuns(repeated)}. Check for spare prints.`;
+    }
+
     // The card's one line: the trays found and any that need checking. The rest is under Info,
     // so a photo of validation sheets (hundreds of calibration tags) stays short (#258).
     function tagSummaryText(tags) {
       const trays = tags.filter((tag) => tag.role === "tray");
       if (trays.length === 0) return tags.length ? "No tray tags found." : "No tags found.";
-      const unsure = trays.filter((tag) => tag.placement?.warnings.length)
+      const single = trays.filter((tag) => !tag.sightings);
+      const seen = uniqueIds(single.filter((tag) => tag.placement?.found === "tag only"));
+      const other = uniqueIds(single.filter((tag) => tag.placement?.found !== "tag only"));
+      const unsure = single.filter((tag) => tag.placement?.warnings.length && tag.placement.found !== "tag only")
         .map((tag) => `tray ${tag.id} ${tag.placement.warnings.join(", ")}`);
-      return `Tray tags found: ${idRuns(trays.map((tag) => tag.id).sort((a, b) => a - b))}.`
-        + (unsure.length ? ` Check: ${unsure.join(", ")}.` : "");
+      return [duplicateTagText(trays), other.length ? `Tray IDs ${idRuns(other)}.` : "",
+        seen.length ? `No area for tag${seen.length === 1 ? "" : "s"} ${idRuns(seen)}.` : "",
+        unsure.length ? `Check ${unsure.join(", ")}.` : ""].filter(Boolean).join(" ");
     }
 
     // Info's tag lines: one per role. Tray, corner and other tags are checked by ID; calibration
@@ -516,10 +574,11 @@
         if (role === "calibration") {
           return `${ROLE_NAMES[role]}: ${ids.length} found, IDs ${ids[0]} to ${ids[ids.length - 1]}.`;
         }
+        if (role === "tray") return `Tray IDs ${idRuns([...new Set(ids)])}.`;
         return `${ROLE_NAMES[role]} (${ids.length}): ${idRuns(ids)}.`;
       });
       const placement = trayPlacementText(tags.filter((tag) => tag.role === "tray")).trim();
-      return placement ? [...lines, placement] : lines;
+      return [duplicateTagText(tags), ...lines, placement].filter(Boolean);
     }
 
     // How each tray tag's tray was found (#331): inside an outline found in the photo, or seen
@@ -527,11 +586,11 @@
     function trayPlacementText(trays) {
       if (trays.length === 0) return "";
       const read = trays.filter((tag) => tag.placement);
-      if (read.length === 0) return " Trays not read: this photo has no calibration.";
+      if (read.length === 0) return "No tray positions available. Check the tray reading and calibration.";
       const inside = read.filter((tag) => tag.placement.found !== "tag only").length;
-      const seen = read.filter((tag) => tag.placement.found === "tag only").map((tag) => tag.id).sort((a, b) => a - b);
-      return ` Tray tags inside a tray found in the photo: ${inside}.`
-        + (seen.length ? ` Tags seen with no tray found around them: ${idRuns(seen)}.` : "");
+      const seen = uniqueIds(read.filter((tag) => tag.placement.found === "tag only"));
+      return (inside ? `${inside} tray tag${inside === 1 ? "" : "s"} inside outlines. ` : "")
+        + (seen.length ? `No outline for tag${seen.length === 1 ? "" : "s"} ${idRuns(seen)}.` : "");
     }
 
     // Show tags also saved the photo's tray reading (#222): show it in place of the old line. Its
@@ -543,7 +602,7 @@
         const t = await fetch(`/api/captures/trays/${path}`);
         if (!t.ok) return;
         const trays = await t.json();
-        Object.assign(cards.get(path), { trays, full: true });
+        Object.assign(cards.get(path), { trays, full: Boolean(trays) });
         traysBox.innerHTML = trays
           ? traysLine(trays, "capture")
           : "Trays: the reading could not be saved for this photo.";
@@ -567,9 +626,14 @@
           list.textContent = "This photo is no longer on the rig.";
           return;
         }
+        if (r.status === 409) {
+          list.textContent = (await r.json()).detail;
+          return;
+        }
         if (!r.ok) throw new Error(r.statusText);
         const tags = await r.json();
         cards.get(btn.dataset.tags).tags = tags;
+        list.classList.toggle("duplicate", Boolean(duplicateTagText(tags)));
         list.textContent = tagSummaryText(tags);
         await showSavedTrays(item, btn.dataset.tags);
         // lightbox.js opens a figure's data-large copy: the marked one for this tap only.
@@ -596,6 +660,13 @@
       figure.click();
       thumb.dataset.large = large;
     }
+
+    gallery.addEventListener("error", (event) => {
+      const thumb = event.target;
+      if (!thumb.matches?.(".gallery-item .figure img")) return;
+      thumb.alt = "Preview unavailable. Check the original file.";
+      thumb.closest(".figure").setAttribute("aria-label", thumb.alt);
+    }, true);
 
     gallery.addEventListener("click", (event) => {
       const btn = event.target.closest("[data-tags]");
@@ -1051,10 +1122,30 @@
     captureBtn.addEventListener("click", async () => {
       captureBtn.disabled = true;
       captureBtn.textContent = "Capturing";
+      const status = document.getElementById("capture-status");
+      status.textContent = "Waiting for the rig to save the photo.";
+      let saved = false;
       try {
-        await fetch("/capture", { method: "POST" });
-        // The new photo's hour, so it is in view at once.
+        const response = await fetch("/capture", { method: "POST" });
+        const photo = await response.json();
+        if (!response.ok) {
+          status.textContent = photo.detail || "Capture failed. Check the camera and storage.";
+          return;
+        }
+        saved = true;
+        const owner = photo.experiment ? (photo.experiment.name || photo.experiment.folder) : "the rig folder";
+        status.textContent = `Saved ${photo.filename} to ${owner}.`;
+        if (photo.capture_id == null) {
+          status.textContent += " The file is on disk but has no database record yet. Check before exporting.";
+        }
+        if (experiment !== null && String(photo.experiment?.id) !== experiment) {
+          status.textContent += " Choose Show, then All photos to see it.";
+          return;
+        }
         await reset({ level: "hour", key: "newest" });
+      } catch {
+        if (saved) status.textContent += " Reload the gallery to see the photo.";
+        else status.textContent = "No confirmation from the rig. Check the gallery before taking another photo.";
       } finally {
         captureBtn.disabled = false;
         captureBtn.textContent = "Capture";

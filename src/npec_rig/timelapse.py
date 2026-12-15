@@ -16,6 +16,7 @@ import resource
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import zipfile
 import time
@@ -215,20 +216,18 @@ def _smooth(frames: list[dict], tray_id: int) -> None:
     last: dict[int, str | None] = {}
     for i, frame in enumerate(frames):
         frame["map_trays"] = []
+        positions = frame.pop("map_positions")
         places = _slot_places(frame["slots"])
         if places is None:
             continue
-        for t in frame["readings"]["trays"]:
-            tid = t["tray_id"]
-            if tid is None or t["placement"] != "placed" or t["not_counted"]:
-                continue
+        for tid, centre, turn in positions:
             # A stay is the run of frames in one nearest slot, the rule the frame's "Slot:" text uses
             # (`_slots_over_time`), not whether the tray lies inside the slot's box: a tray at the edge of
             # its box, in and out by the noise of the reading, has not moved.
-            slot, place = nearest_slot(*t["centre_px"], frame["slots"])[0], _grid_place(t["centre_px"], frame["slots"], places)
+            slot, place = nearest_slot(*centre, frame["slots"])[0], _grid_place(centre, frame["slots"], places)
             if tid not in stays or slot != last[tid]:
                 stays.setdefault(tid, []).append([])
-            stays[tid][-1].append((i, place, _turn(t)))
+            stays[tid][-1].append((i, place, turn))
             last[tid] = slot
     for tid, runs in stays.items():
         for k, run in enumerate(runs):
@@ -242,7 +241,7 @@ def _smooth(frames: list[dict], tray_id: int) -> None:
 
 
 def choose_frames(experiment_id: int, *, tray_id: int, start: datetime, end: datetime, per_hour: int,
-                  mask: str | None = None, cell: str | None = None) -> dict:
+                  mask: str | None = None, cell: str | None = None, compact: bool = False) -> dict:
     """The photos of tray `tray_id` that become frames, from `start` up to `end`: in each step of
     the clock (`per_hour` steps an hour), the first photo with a usable tray (`usable_tray`) and,
     with `mask` (a key of MASK_KINDS), that mask saved: a photo read before grow from leaf cores
@@ -250,17 +249,18 @@ def choose_frames(experiment_id: int, *, tray_id: int, start: datetime, end: dat
     `frames`: one dict per frame, oldest first, with the photo's `capture` row, its `readings` and
     the `tray`, its calibration's `slots`, the tray's `slot` and `previous_slot` (`_slots_over_time`)
     and `gap_minutes`, the lit time skipped just before it. `skipped`: the steps that had photos but none usable, not counting steps with the
-    lights off in every photo."""
+    lights off in every photo. The encoder asks for `compact` frames: keep the chosen tray
+    and map positions but drop the full `readings` (up to 240 cells per frame)."""
     if per_hour not in PER_HOUR:
         raise ValueError(f"per_hour must be one of {PER_HOUR}")
-    captures = {c["id"]: c for c in database.captures_for_experiment(experiment_id)}
     first, last = start.isoformat(), end.isoformat()
     by_step: dict[tuple, list[dict]] = {}
-    positions = [p for p in database.experiment_tray_positions(experiment_id) if p["tray_id"] == tray_id]
+    positions = database.experiment_tray_positions(experiment_id, tray_id=tray_id, end=last)
     slots = _slots_over_time(positions)
-    for p in positions:
-        if first <= p["taken_at"] < last:
-            by_step.setdefault(_step(p["taken_at"], per_hour), []).append(captures[p["capture_id"]])
+    del positions
+    for capture in database.captures_in_range(experiment_id, first, last):
+        if capture["id"] in slots:
+            by_step.setdefault(_step(capture["taken_at"], per_hour), []).append(capture)
     locations = dwell.LocationFinder()
     layouts: dict[str | None, list[dict] | None] = {}
     frames, skipped, gap = [], 0, 0  # gap: lit steps skipped since the last frame
@@ -284,8 +284,16 @@ def choose_frames(experiment_id: int, *, tray_id: int, start: datetime, end: dat
                 slot, previous = slots.get(capture["id"], (None, None))
                 if capture["calibration"] not in layouts:
                     layouts[capture["calibration"]] = slot_layout(capture["calibration"])
-                frames.append({"capture": capture, "readings": readings, "tray": tray, "slots": layouts[capture["calibration"]],
-                               "slot": slot, "previous_slot": previous, "gap_minutes": gap * 60 // per_hour})
+                positions = [
+                    (t["tray_id"], t["centre_px"], _turn(t)) for t in readings["trays"]
+                    if t["tray_id"] is not None and t["placement"] == "placed" and not t["not_counted"]
+                ]
+                frame = {"capture": capture, "tray": tray, "slots": layouts[capture["calibration"]],
+                         "slot": slot, "previous_slot": previous, "gap_minutes": gap * 60 // per_hour,
+                         "map_positions": positions}
+                if not compact:
+                    frame["readings"] = readings
+                frames.append(frame)
                 gap = 0
                 break
             dark = dark and readings is not None and readings["exclusion"] == "lights off"
@@ -557,9 +565,7 @@ def experiment_trays(experiment_id: int, *, start: datetime | None = None, end: 
     `end`, every tray found in any photo taken from `start` up to `end`, which is what the all-trays
     zip holds (#502)."""
     if start is not None and end is not None:
-        first, last = start.isoformat(), end.isoformat()
-        return sorted({p["tray_id"] for p in database.experiment_tray_positions(experiment_id)
-                       if first <= p["taken_at"] < last})
+        return database.positioned_trays_in_range(experiment_id, start.isoformat(), end.isoformat())
     return database.experiment_tray_ids(experiment_id)
 
 
@@ -901,15 +907,26 @@ def _once(left_out: list[dict], more: list[dict]) -> list[dict]:
     return out
 
 
+def _set_child_limit() -> None:
+    """Keep the Linux address-space cap and any stricter inherited limits."""
+    # macOS aliases RLIMIT_AS to RLIMIT_RSS. Setting this unrelated limit can fail
+    # before the child reports progress.
+    if sys.platform == "darwin" and resource.RLIMIT_AS == resource.RLIMIT_RSS:
+        return
+    limits = resource.getrlimit(resource.RLIMIT_AS)
+    cap = min([MEMORY_LIMIT_BYTES] + [n for n in limits if n != resource.RLIM_INFINITY])
+    resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+
+
 def _make(request: dict, folder: str) -> None:
     """In the child process: for each tray asked for (one, or every tray of the experiment, one
     after the other), choose its frames and make its video; all trays are packed into one zip.
     The finished file is renamed into place, so a half-made one is never offered."""
     out = Path(folder)
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT_BYTES, MEMORY_LIMIT_BYTES))
-    os.nice(10)
-    cv2.setNumThreads(1)
     try:
+        _set_child_limit()
+        os.nice(10)
+        cv2.setNumThreads(1)
         _test_hold()
         experiment = database.get_experiment(request["experiment_id"])
         mask = request["method"] if request.get("mask") else None
@@ -917,6 +934,7 @@ def _make(request: dict, folder: str) -> None:
         trays = (experiment_trays(request["experiment_id"], start=datetime.fromisoformat(request["start"]),
                                   end=datetime.fromisoformat(request["end"])) if every else [request["tray_id"]])
         made, skipped, unreadable = [], 0, []
+        estimated_bytes = estimate_bytes(request)
         for n, tray_id in enumerate(trays, start=1):
             state = {"state": "choosing", "request": request, "tray": n, "trays": len(trays), "skipped": skipped,
                      "unreadable": len(unreadable), "unreadable_photos": unreadable}
@@ -924,16 +942,17 @@ def _make(request: dict, folder: str) -> None:
             chosen = choose_frames(
                 request["experiment_id"], tray_id=tray_id, start=datetime.fromisoformat(request["start"]),
                 end=datetime.fromisoformat(request["end"]), per_hour=request["per_hour"],
-                mask=mask, cell=request.get("cell"))
+                mask=mask, cell=request.get("cell"), compact=True)
             frames, skipped = chosen["frames"], skipped + chosen["skipped"]
             unreadable = _once(unreadable, chosen["unreadable"])
             if not frames:
                 continue
             state = {**state, "state": "drawing", "tray_id": tray_id, "frames": len(frames), "done": 0, "skipped": skipped,
-                     "estimated_bytes": estimate_bytes(request)}
+                     "estimated_bytes": estimated_bytes}
             target = out / f"tray-{tray_id}.part"
             drawn, left_out = _encode(experiment, frames, request, mask, target, lambda i, bad: _write_progress(
                 out, {**state, "done": i, "unreadable": len(_once(unreadable, bad)), "unreadable_photos": _once(unreadable, bad)}))
+            del frames, chosen  # release this tray before choosing the next one
             unreadable = _once(unreadable, left_out)
             if drawn:  # a tray none of whose photos could be read is left out
                 made.append((tray_id, target, drawn))

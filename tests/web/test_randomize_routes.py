@@ -87,9 +87,10 @@ class Table:
 
 
 @pytest.fixture
-def table(monkeypatch: pytest.MonkeyPatch, isolated_calibration_dir: None) -> Table:
-    # Its own calibration folder: a calibration saved in the shared one stays the active one for
-    # every later test on this worker.
+def table(monkeypatch: pytest.MonkeyPatch, isolated_calibration_dir: None, tmp_path) -> Table:
+    # Keep check photos, experiment stills and deliberate file damage local to this scene.
+    monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
     return Table(monkeypatch)
 
 
@@ -155,6 +156,99 @@ def test_trays_moved_and_turned_as_suggested_are_all_in_place(table, client) -> 
 
     assert {t["tray_id"]: t["status"] for t in check["trays"]} == {t: "in place" for t in FOUR_BY_FIVE}
     assert not [t for t in check["trays"] if t["breaks_rule"]]
+
+
+def test_check_cannot_finish_a_round_with_a_spare_copy_of_the_right_tag(table, client, monkeypatch) -> None:
+    # The right tray is in place. A second print of its tag lies elsewhere on the table.
+    # A dict built directly from the detections silently drops the first copy and says OK.
+    _running_experiment()
+    first = {151: (SPOTS[0], 0)}
+    table.stand(first)
+    client.post("/capture")
+    suggestion = client.post("/api/randomize/suggest").json()
+    both = [_tag(151, SPOTS[3], 0), _tag(151, SPOTS[0], 0)]
+    monkeypatch.setattr(photo_tags, "detect_tags", lambda frame: both)
+
+    check = client.post("/api/randomize/check")
+
+    assert check.status_code == 409, check.text
+    assert "151" in check.json()["detail"]
+    state = client.get("/api/randomize").json()
+    assert state["suggestion"]["id"] == suggestion["id"]
+    assert state["check"] is None and state["finished"] is None
+    # Recovery needs only a fresh check with the spare print removed.
+    both.pop(0)
+    assert client.post("/api/randomize/check").json()["trays"][0]["status"] == "in place"
+
+
+def test_a_suggestion_cannot_assign_one_tray_outline_to_two_trays(table, client, monkeypatch) -> None:
+    # A loose print in the tray. Both tag centres are inside the same blue rim.
+    experiment = _running_experiment()
+    table.stand({151: (SPOTS[0], 0)})
+    tags = [_tag(151, SPOTS[0], 0), _tag(152, (900, 700), 0)]
+    monkeypatch.setattr(photo_tags, "detect_tags", lambda frame: tags)
+    client.post("/capture")
+
+    response = client.post("/api/randomize/suggest")
+
+    assert response.status_code == 409, response.text
+    assert "151" in response.json()["detail"] and "152" in response.json()["detail"]
+    assert database.latest_tray_layout(experiment["id"], "suggestion") is None
+    # The still and both raw readings remain available in Gallery for investigation.
+    [photo] = database.captures_for_experiment(experiment["id"])
+    assert [t["tray_id"] for t in database.tray_readings(photo["id"])["trays"]] == [151, 152]
+
+
+def test_suggest_rejects_an_unreadable_latest_photo_and_recovers_with_a_new_one(table, client) -> None:
+    experiment = _running_experiment()
+    table.stand(FOUR_BY_FIVE)
+    client.post("/capture")
+    client.post("/capture")
+    earlier, latest = database.captures_for_experiment(experiment["id"])
+    captures.photo_file(latest["path"]).write_bytes(b"partial jpeg")
+
+    response = client.post("/api/randomize/suggest")
+
+    assert response.status_code == 409, response.text
+    assert "new photo" in response.json()["detail"]
+    assert database.latest_tray_layout(experiment["id"], "suggestion") is None
+    client.post("/capture")
+    retry = client.post("/api/randomize/suggest")
+    assert retry.status_code == 200 and retry.json()["photo"] not in (latest["path"], earlier["path"])
+
+
+def test_suggest_loads_only_the_newest_still(table, client, monkeypatch) -> None:
+    _running_experiment()
+    table.stand(FOUR_BY_FIVE)
+    client.post("/capture")
+    table.stand({151: (SPOTS[0], 0)})
+    newest = client.post("/capture").json()
+
+    def full_history(*args, **kwargs):
+        pytest.fail("Suggest must not load the experiment's entire photo history")
+
+    monkeypatch.setattr(database, "captures_for_experiment", full_history)
+    response = client.post("/api/randomize/suggest")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["photo"] == newest["path"]
+    assert [t["tray_id"] for t in response.json()["trays"]] == [151]
+
+
+def test_randomize_finds_the_tray_laid_halfway_between_two_touching_rows(table, client) -> None:
+    # Production photo 319's layout (#577), drawn here at 3 px/mm. Tray 1 is halfway
+    # down the other four. The blue grid cut alone splits it across two outlines.
+    _running_experiment()
+    centres = {1: (600, 1249), 2: (1515, 700), 3: (2430, 700), 4: (1515, 1798), 5: (2430, 1798)}
+    table.stand({tray: (centre, "SW") for tray, centre in centres.items()})
+    client.post("/capture")
+
+    response = client.post("/api/randomize/suggest")
+
+    assert response.status_code == 200, response.text
+    places = {p["occupant"]: p["centre"] for p in response.json()["places"]}
+    for tray, centre in centres.items():
+        assert places[tray] == pytest.approx(centre, abs=90)  # 30 mm, as in #328
 
 
 def test_check_with_no_tray_moved_finds_every_tray_out_of_place_and_on_the_same_edge(table, client) -> None:

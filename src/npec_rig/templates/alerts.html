@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% set nav_active = "overview" %}
+{% block title_suffix %} — Alerts &amp; email{% endblock %}
+{% block head_extra %}
+<link rel="stylesheet" href="/static/overview.css">
+<script src="/static/overview.js" defer></script>
+{% endblock %}
+{% block breadcrumb %}
+  {{ ui.link_button("Overview", "/overview", "btn-back", "back") }}
+  <h1>Alerts &amp; email</h1>
+  <span class="observed" data-checked>Checking rig…</span>
+{% endblock %}
+{% block content %}
+<div class="dashboard" id="alerts">
+  <p data-unavailable>Waiting for the first rig check. Keep this page open.</p>
+  <div data-observation hidden>
+    <div class="mail-status"><div><span>On this rig</span><strong>Dashboard alerts</strong></div>
+      <div><span>Team email</span><strong data-email></strong></div>
+      <div><span>Last relay result</span><strong data-result></strong></div>
+    </div>
+    <p class="shelf-note" data-history-error hidden></p>
+    <h2 class="section-title" data-heading>Open alerts</h2>
+    <p role="status" data-ack-result></p>
+    <div class="stack" data-active></div>
+  </div>
+  <div class="stack">
+    {% call ui.help("What sends an email?") %}
+      <p><b>Only scheduled runs with email enabled.</b> The first 90 seconds after the app starts are quiet. A practice camera never sends mail.</p>
+      <p><b>Capture interruption.</b> The latest settled slot failed and at least two consecutive slots or three of the last six are missing, incomplete or unconfirmed. An absent record gets 45 seconds to arrive. A manual shot cannot clear this warning. Two confirmed scheduled shots clear it and reset the count.</p>
+      <p><b>Very low storage.</b> At most 3 GB free for a minute. Recovery requires more than 5 GB for two minutes.</p>
+      <p>A continuing problem sends one opening message after confirmation and one recovery after it clears if the relay accepted the opening. A stop or schedule change ends capture monitoring without claiming recovery. Acceptance by the relay cannot confirm inbox delivery.</p>
+      <p><b>Repeated interruptions.</b> If the same issue returns within 15 minutes, a new opening still goes out. After that, the rig waits for 15 stable minutes before the all-clear. Further relapses stay together. Other urgent issues can still send.</p>
+      <p><b>Dashboard only.</b> An isolated miss, projected storage, tray IDs, focus, manual health checks, reading delays and measurement flags. A lights-off photo can be saved on schedule. The rig cannot infer the lighting programme from an image.</p>
+      <p>Marking an alert seen records a time on this rig. It stays visible and email rules still apply. If the rig loses power or the app stops, it needs an independent watcher.</p>
+    {% endcall %}
+    {% call ui.help("Set up or test team email") %}
+      <p>Ask the rig manager for a team mailbox or distribution address. Keep its credentials off this screen. The rig manager stores one private file on the Pi and checks it offline before enabling the service setting.</p>
+      <p>In the source folder use <code>.venv/bin/python -m npec_rig.alert_mail --preview</code> to read a fictional example offline. The installation guide covers the private file and a deliberate test delivery. Confirm receipt with the team before leaving a run unattended.</p>
+      <p>If the relay is unavailable, temporary failures retry up to three times. If acceptance is uncertain, check the mailbox before taking action. The rig avoids resending a message the relay may already have accepted.</p>
+    {% endcall %}
+    <section data-recent hidden><h2 class="section-title">Recent alerts</h2>
+      <div data-history>History unavailable until the next check.</div>
+    </section>
+  </div>
+</div>
+{% endblock %}

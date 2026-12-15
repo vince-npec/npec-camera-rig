@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from typing import Iterator
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -22,7 +23,14 @@ _FONT_CACHE: dict[int, ImageFont.FreeTypeFont] = {}
 def _font(size: int) -> ImageFont.FreeTypeFont:
     font = _FONT_CACHE.get(size)
     if font is None:
-        font = ImageFont.truetype(_FONT_PATH, size)
+        # The Pi image includes DejaVu. A local rehearsal on macOS uses the system
+        # bold face, and a minimal image can still show the labels with Pillow's font.
+        for path in (_FONT_PATH, "/System/Library/Fonts/Supplemental/Arial Bold.ttf"):
+            if Path(path).is_file():
+                font = ImageFont.truetype(path, size)
+                break
+        else:
+            font = ImageFont.load_default(size=size)
         _FONT_CACHE[size] = font
     return font
 

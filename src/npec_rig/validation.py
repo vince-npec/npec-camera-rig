@@ -187,7 +187,11 @@ def photo_check(focus: dict) -> dict:
     not-consistent validation is still named, so the record says which validation the photo was
     taken under, but its bands are not claimed. An unlocked focus is not flagged again here: the
     lens check already says so."""
-    artifact = load_current_calibration()
+    return photo_check_for(focus, load_current_calibration())
+
+
+def photo_check_for(focus: dict, artifact: CalibrationArtifact | None) -> dict:
+    """Apply the same checks to the exact calibration recorded for an exposure."""
     if artifact is None:
         return {"session": None, "flagged": True, "reason": "no calibration"}
     if not focus["locked"]:

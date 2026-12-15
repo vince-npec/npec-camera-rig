@@ -1,22 +1,28 @@
 from __future__ import annotations
 
+import errno
+import heapq
 import json
 import logging
+import math
 import os
 import re
 import shutil
 import sqlite3
+import stat
+import threading
 import time
 import uuid
-from collections.abc import Collection
-from datetime import datetime, timezone
+from collections.abc import Collection, Iterator
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import numpy as np
 
 from npec_rig import database, health, segmentation
-from npec_rig.camera import CameraManager, array_to_jpeg, lens_check
+from npec_rig.camera import CameraBusyError, CameraManager, array_to_jpeg, lens_check
 from npec_rig.settings import load_settings, photo_quality_in_use, save_setting
 
 logger = logging.getLogger(__name__)
@@ -55,7 +61,7 @@ def read_uptime_s() -> float | None:
     """Seconds since the Pi booted, from the kernel. Does not depend on the wall clock."""
     try:
         return round(time.clock_gettime(time.CLOCK_BOOTTIME), 2)
-    except OSError:
+    except (OSError, AttributeError):  # replay/test hosts may lack the Linux boot clock
         return None
 
 
@@ -206,7 +212,7 @@ def _photo_owner(purpose: str, expected_owner: dict | None = _NOT_GIVEN) -> dict
     if purpose not in _MEASURED_PURPOSES:
         return None
     try:
-        return database.running_experiment()
+        owner = database.running_experiment()
     except (sqlite3.Error, RuntimeError):
         if expected_owner is _NOT_GIVEN:
             raise
@@ -222,10 +228,30 @@ def _photo_owner(purpose: str, expected_owner: dict | None = _NOT_GIVEN) -> dict
             exc_info=True,
         )
         return expected_owner
+    # A Stop followed by a Start while the camera was working still ends that period.
+    # A frame begun on another experiment (or with none running) is a rig photo, never
+    # the first sample of the new one. Changing just the interval keeps the same period.
+    if expected_owner is not _NOT_GIVEN and owner is not None:
+        if expected_owner is None or expected_owner["id"] != owner["id"]:
+            return None
+        if expected_owner["periods"][-1]["started_at"] != owner["periods"][-1]["started_at"]:
+            return None
+    return owner
 
 
 # Starts the flag on a replayed still. It warns a person; validation still counts the round.
 REPLAY_FLAG_PREFIX = "replayed from "
+
+
+class PhotoSaveError(OSError):
+    """The camera returned a frame but it could not be saved."""
+
+
+# The camera lock covers only the call. Keep a second full-size frame out of memory
+# until the first is saved. The scheduler may wait up to one minimum interval (a policy,
+# not a measured save time). A button tap never queues another photo behind it.
+_still_lock = threading.Lock()
+SCHEDULED_STILL_WAIT_S = 10.0
 
 
 def take_photo(
@@ -245,16 +271,44 @@ def take_photo(
     """
     if purpose not in PURPOSES:
         raise ValueError(f"unknown photo purpose {purpose!r}, expected one of {PURPOSES}")
+    timeout = SCHEDULED_STILL_WAIT_S if (extra or {}).get("schedule") else 0
+    if not _still_lock.acquire(timeout=timeout):
+        raise CameraBusyError("Another photo is being taken or saved. Wait for it to finish and try again.")
+    try:
+        return _take_photo(purpose, extra, expected_owner)
+    finally:
+        _still_lock.release()
+
+
+def _take_photo(purpose: str, extra: dict | None, expected_owner: dict | None) -> tuple[np.ndarray, dict]:
     manager = CameraManager.instance()
     # Read before the capture, so the lens check compares the photo against the lock it was
     # taken under.
     focus = manager.focus_status()
-    # Read once, here: the info file and the photo's database row both name this calibration, so
-    # a calibration replaced while the photo is saved cannot make them disagree (#488).
-    calibration = _active_calibration_stem()
+    # Snapshot calibration and validation together. A baseline replaced during
+    # exposure must not lend its validation bands to the earlier calibration.
+    artifact = _active_calibration()
+    calibration = artifact.frame_stem if artifact is not None else None
+    validation_check = None
+    if purpose in _MEASURED_PURPOSES:
+        from npec_rig.validation import photo_check_for  # validation imports take_photo
+
+        try:
+            validation_check = photo_check_for(focus, artifact)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            # A damaged session file must not stop scheduled photos. Claim no bands.
+            logger.exception("Could not verify the validation for the current calibration")
+            validation_check = {
+                "session": None, "flagged": True, "reason": "the validation record could not be read"
+            }
+    # Read before the exposure. If rig.db then blocks all readers while the camera
+    # works, the JPEG can still be saved at the correct setting (#566).
+    quality = photo_quality_in_use()
     with health.photo_purpose(purpose):
         array, sensor_metadata = manager._capture_full_res()
-    health.record_good_photo()
+    # Record the UTC time the frame returned, before any waits for rig.db.
+    taken_at = datetime.now(timezone.utc)
+    clock = clock_check()
     # The uptime record also writes the last tick to rig.db, which waits for a lock as the row
     # does: both count as the photo's database time (#481).
     started = time.monotonic()
@@ -269,14 +323,22 @@ def take_photo(
         "uptime": uptime,
         "camera_fault": health.camera_fault_check(),
     }
-    if purpose in _MEASURED_PURPOSES:
-        # Imported here: validation.py imports this module (take_photo).
-        from npec_rig.validation import photo_check
-
-        checks["validation"] = photo_check(focus)
+    if validation_check is not None:
+        checks["validation"] = validation_check
+    # This second reading is made after the exposure. If the camera now fails,
+    # keep the frame and its original sensor readings. A failed look-up must not
+    # stand in for the lens position that was reported with the still.
+    lens_read = {}
+    try:
+        position = manager.get_lens_position()
+    except (RuntimeError, OSError):
+        logger.exception("Could not read the lens position after the %s photo", purpose)
+        position = None
+        lens_read["lens_read_error"] = "Could not read the lens position after capture."
     sidecar = {
         "purpose": purpose,
-        "lens_position": manager.get_lens_position(),
+        "lens_position": position,
+        **lens_read,
         "roi": manager.get_roi(),
         "focus": focus,
         # The calibration the photo is measured with, None when there is none: a row added to
@@ -287,11 +349,11 @@ def take_photo(
         # Every reason this photo is not covered by the validation bands, one list for the pages.
         "flags": [check["reason"] for check in checks.values() if check["flagged"]],
         # Not a flag: the areas are as good as ever, only the photo's time may be wrong.
-        "clock": clock_check(),
+        "clock": clock,
         **(extra or {}),
         # The JPEG setting the photo is saved at (#359), read once so the file and its records
         # agree; after `extra`, so no caller can replace it.
-        "photo_quality": photo_quality_in_use(),
+        "photo_quality": quality,
     }
     replayed = sensor_metadata.get("ReplayedFrom")
     if replayed:  # a test bench still (#279): say so where people look, not only in the sensor values
@@ -302,7 +364,18 @@ def take_photo(
     sidecar["experiment"] = (
         None if owner is None else {k: owner[k] for k in ("id", "uuid", "name", "folder")}
     )
-    record = _save_photo(array, sidecar, owner)
+    try:
+        record = _save_photo(array, sidecar, owner, taken_at=taken_at)
+    except OSError as exc:
+        logger.exception("Could not save the %s photo", purpose)
+        if exc.errno == errno.ENOSPC:
+            message = "Photo not saved. Storage is full. Check free space and contact the rig operator."
+        elif isinstance(exc, FileExistsError):
+            message = "Photo not saved. A file already uses this time. Check the rig clock and storage."
+        else:
+            message = "Photo not saved. Check the rig storage and write permissions."
+        raise PhotoSaveError(message) from exc
+    health.record_good_photo()  # only when both the photo and its info file are on disk
     started = time.monotonic()
     try:
         record["capture_id"] = _record_in_database(record)
@@ -322,11 +395,6 @@ def _active_calibration():
     return load_current_calibration()
 
 
-def _active_calibration_stem() -> str | None:
-    artifact = _active_calibration()
-    return artifact.frame_stem if artifact is not None else None
-
-
 def clock_check() -> dict:
     """Whether the clock had the network time when the photo was taken (#62). When it had not,
     the photo's time may be wrong: by as long as the rig was without power, after a power cut."""
@@ -343,11 +411,13 @@ AE_STATES = {0: "idle", 1: "searching", 2: "converged"}
 
 
 def _record_in_database(record: dict) -> int | None:
-    """Add the photo's `capture` row, return its id. A failure is logged, never raised: the
-    photo and its sidecar are already saved, and the sidecar is the full record, from which
-    `adopt_unrecorded_photos` adds the row later (#439)."""
+    """Add the photo's `capture` row. A database outage is logged and the sidecar
+    lets `adopt_unrecorded_photos` add the row later (#439). A purge is permanent."""
     try:
         return _record_capture(record, record["path"], calibration=record["calibration"])
+    except database.ExperimentError as exc:
+        # A concurrent purge removed this owner and may have removed the files.
+        raise PhotoSaveError("Experiment purged during capture. Check the last photo and export.") from exc
     except (sqlite3.Error, RuntimeError):
         logger.exception("Could not add the photo %s to the database", record["filename"])
         return None
@@ -362,6 +432,79 @@ class Adopted(NamedTuple):
     added: int
     unreadable: list[str]
     slots: dict[tuple[str, int], str]
+    manual_paths: set[str]
+    unknown_time: int
+
+
+def _photo_batches(
+    experiment: dict, days: set[str] | None, *, from_day: str = ""
+) -> Iterator[list[tuple[str, Path]]]:
+    """Visit JPEGs, including those missing their info file. Keep names for at most
+    one day and materialize paths in batches. scandir propagates permission failures
+    that glob can hide. A scan that could not read a day must not approve a purge."""
+    stills = experiments_root() / experiment["folder"] / "stills"
+    if stills.parent.is_symlink() or stills.is_symlink():
+        raise OSError("unexpected link inside the experiments folder")
+    if days is None:
+        try:
+            with os.scandir(stills) as folders:
+                days = {p.name for p in folders if p.name >= from_day and p.is_dir()}
+        except FileNotFoundError:
+            return  # no stills yet
+    for day in sorted(days):
+        folder = stills / day
+        if folder.is_symlink():
+            raise OSError("unexpected link inside the stills folder")
+        try:
+            with os.scandir(folder) as files:
+                names = sorted(p.name[:-4] for p in files if p.name.endswith(".jpg"))
+        except FileNotFoundError:
+            continue  # no photos that day or a concurrent purge
+        prefix = f"experiments/{experiment['folder']}/stills/{day}"
+        for index in range(0, len(names), _ADOPT_BATCH):
+            yield [(f"{prefix}/{name}", folder / f"{name}.json") for name in names[index:index + _ADOPT_BATCH]]
+
+
+def _check_jpeg(path: Path) -> None:
+    """Catch missing and obviously truncated writes without decoding a 64 MP frame.
+    The two markers are a necessary condition, not a check of the pixels between them."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError(f"{path} is not a regular photo")
+    with path.open("rb") as stream:
+        if stream.read(2) != b"\xff\xd8":
+            raise ValueError(f"{path} lacks the JPEG start marker")
+        stream.seek(-2, os.SEEK_END)
+        if stream.read(2) != b"\xff\xd9":
+            raise ValueError(f"{path} lacks the JPEG end marker")
+
+
+def _photo_info(sidecar: Path, experiment: dict) -> dict:
+    if not stat.S_ISREG(sidecar.lstat().st_mode):
+        raise ValueError("invalid or missing photo record")
+    record = json.loads(sidecar.read_text())
+    owner = record["experiment"]
+    if record["purpose"] != "capture" or type(owner["id"]) is not int or owner["id"] != experiment["id"] or any(
+        key in owner and owner[key] != experiment[key] for key in ("uuid", "folder")
+    ):
+        raise ValueError("the photo does not belong to this experiment")
+    if datetime.fromisoformat(record["timestamp"]).utcoffset() != timedelta(0):
+        raise ValueError("the photo time must be in UTC")
+    # Validate what the database will actually store. A syntactically valid but
+    # damaged record (e.g. a list as the exposure time) would otherwise interrupt
+    # the whole scan at sqlite binding or mislead the gallery and exports.
+    flags = record["flags"]
+    if not isinstance(flags, list) or not all(isinstance(reason, str) for reason in flags):
+        raise ValueError("expected a list of photo flags")
+    quality = record.get("photo_quality") or {}
+    for value in (record.get("calibration"), record.get("validation", {}).get("session"), quality.get("chroma")):
+        if value is not None and not isinstance(value, str):
+            raise ValueError("invalid calibration, validation or JPEG chroma")
+    sensor = record["sensor_metadata"]
+    for value in (record["focus"]["lens_position"], sensor.get("LensPosition"), sensor.get("ExposureTime"),
+                  sensor.get("AnalogueGain"), sensor.get("AeState"), quality.get("quality")):
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+            raise ValueError("invalid numeric photo metadata")
+    return record
 
 
 def adopt_unrecorded_photos(
@@ -379,56 +522,64 @@ def adopt_unrecorded_photos(
     A photo whose info file cannot be read (empty or damaged, as after a power cut) is left
     without a row and logged; the others are still added (#481). A rig.db error is raised, to be
     tried again later."""
-    stills = experiments_root() / experiment["folder"] / "stills"
-    if days is None:
-        days = {folder.name for folder in stills.iterdir() if folder.is_dir()} if stills.is_dir() else set()
-    found = []
-    for day in sorted(days):
-        prefix = f"experiments/{experiment['folder']}/stills/{day}"
-        for sidecar in sorted((stills / day).glob("*.json")):
-            if sidecar.with_suffix(".jpg").exists():
-                found.append((f"{prefix}/{sidecar.stem}", sidecar))
-    # In batches: SQLite takes at most 32,766 values in one query, and an experiment's photos
-    # can pass that (a photo a minute is 43,000 in a month).
-    known: dict[str, dict] = {}
-    for start in range(0, len(found), _ADOPT_BATCH):
-        known.update(database.captures_by_path([path for path, _ in found[start : start + _ADOPT_BATCH]]))
-    added = 0
+    added = unknown_time = 0
     unreadable = []
     slots = {}
-    for path, sidecar in found:
-        if path in _saving:  # being saved by `take_photo`, which adds its own row
-            continue
-        if path in known and not want_slots:
-            continue
-        try:
-            record = json.loads(sidecar.read_text())
-            slot = _slot_of(record)
-            if slot is not None:
-                slots[slot] = path
-            if path in known:
+    manual_paths = set()
+    for result in _adopt_batches(experiment, days, want_slots):
+        added += result.added
+        unknown_time += result.unknown_time
+        unreadable.extend(result.unreadable)
+        slots.update(result.slots)
+        manual_paths.update(result.manual_paths)
+    return Adopted(added, unreadable, slots, manual_paths, unknown_time)
+
+
+def _adopt_batches(experiment: dict, days: set[str] | None, want_slots: bool) -> Iterator[Adopted]:
+    """Pause only between batches. No write or database connection spans a yield."""
+    for batch in _photo_batches(experiment, days):
+        added = unknown_time = 0
+        unreadable = []
+        slots = {}
+        manual_paths = set()
+        known = database.known_capture_paths([path for path, _ in batch])
+        for path, sidecar in batch:
+            if path in _saving or (path in known and not want_slots):
                 continue
-            _record_capture(record, path, calibration=_calibration_of(record), added_later=True)
-        except sqlite3.IntegrityError:
-            # Another adoption, or the photo's own row, came first: it has its row. Any other
-            # integrity error is a real one.
-            if not database.captures_by_path([path]):
-                raise
-            continue
-        # Only the file's contents: empty or damaged (ValueError covers JSON and text decoding),
-        # or missing what a row needs. A database error, a refusal from `database._connect`
-        # (RuntimeError) or a failed read (OSError) is raised, to be tried again later.
-        except (ValueError, KeyError, TypeError, AttributeError):
-            if path in known:  # it has its row; only its slot could not be read
+            try:
+                record = _photo_info(sidecar, experiment)
+                slot = _slot_of(record)
+                if path not in known:
+                    _check_jpeg(sidecar.with_suffix(".jpg"))
+                    _record_capture(record, path, calibration=_calibration_of(record), added_later=True)
+                    logger.warning("Added the photo %s to the database after it was taken", path)
+                    added += 1
+            except database.ExperimentError:
+                # A purge committed since discovery. Never restore its records.
+                return
+            except sqlite3.IntegrityError:
+                # The photo's own write or another adoption may have won the race.
+                if path not in database.known_capture_paths([path]):
+                    raise
+            except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                # A missing/damaged pair or conflicting owner is left on disk for recovery.
+                # Other I/O errors and database failures propagate for retry.
+                if path not in known:
+                    logger.warning("Cannot restore the photo and info file at %s", path, exc_info=True)
+                    taken_at = _taken_at_from_name(sidecar)
+                    if taken_at is None:
+                        unknown_time += 1
+                    else:
+                        unreadable.append(taken_at)
                 continue
-            logger.exception("Could not add the photo %s to the database: its info file cannot be read", path)
-            taken_at = _taken_at_from_name(sidecar)
-            if taken_at is not None:
-                unreadable.append(taken_at)
-            continue
-        logger.warning("Added the photo %s to the database after it was taken", path)
-        added += 1
-    return Adopted(added, unreadable, slots)
+            if want_slots:
+                if slot is not None:
+                    slots[slot] = path
+                elif "calibration" in record:
+                    # Since #488 the same change adds calibration to every photo and
+                    # schedule to each scheduled one. A manual photo is never a substitute.
+                    manual_paths.add(path)
+        yield Adopted(added, unreadable, slots, manual_paths, unknown_time)
 
 
 _ADOPT_BATCH = 500
@@ -442,14 +593,19 @@ def adopt_all_unrecorded_photos(experiment_id: int | None = None) -> int:
     """Add the missing rows of every photo of every experiment that is not purged, or of
     `experiment_id` alone (#489). Returns how many photos are still without a row: those whose
     info file cannot be read. A rig.db error is raised."""
-    still_missing = 0
+    return sum(adopt_archive_batches(experiment_id))
+
+
+def adopt_archive_batches(experiment_id: int | None = None) -> Iterator[int]:
+    """As above, yielding the number still missing in each batch so the scheduler
+    can check for due photos without rescanning the first part of the archive."""
     for experiment in database.list_experiments():
         if experiment["state"] in ("set up", "purged") or not experiment["folder"]:
             continue
         if experiment_id is not None and experiment["id"] != experiment_id:
             continue
-        still_missing += len(adopt_unrecorded_photos(experiment, want_slots=False).unreadable)
-    return still_missing
+        for result in _adopt_batches(experiment, days=None, want_slots=False):
+            yield len(result.unreadable) + result.unknown_time
 
 
 def adopt_quietly(experiment_id: int | None = None) -> None:
@@ -461,32 +617,42 @@ def adopt_quietly(experiment_id: int | None = None) -> None:
         logger.exception("Could not add the photos without a row to rig.db; trying again later")
 
 
-def scheduled_slots_on_disk(experiment: dict, since: str, from_day: str) -> dict[int, str]:
-    """The slots that the info files of `experiment`'s photos name, `{slot: due time}`, for the
-    schedule that started at `since`, read from the day folders `from_day` (YYYY-MM-DD) on. An
-    info file that cannot be read is left out (#489)."""
+def scheduled_slots_on_disk(
+    experiment: dict, since: str, from_day: str, *, after_slot: int = 0
+) -> dict[int, str]:
+    """Recover only complete pairs with coherent slots for the current schedule. A bad
+    slot number must never suppress new photos or cause an enormous gap to be allocated."""
     named: dict[int, str] = {}
-    stills = experiments_root() / experiment["folder"] / "stills"
-    if not stills.is_dir():
-        return named
-    for day in sorted(d for d in stills.iterdir() if d.is_dir() and d.name >= from_day):
-        for sidecar in day.glob("*.json"):
+    start = datetime.fromisoformat(since)
+    for batch in _photo_batches(experiment, None, from_day=from_day):
+        for _, sidecar in batch:
             try:
-                schedule = json.loads(sidecar.read_text()).get("schedule")
-                if isinstance(schedule, dict) and schedule["since"] == since:
-                    named[int(schedule["slot"])] = schedule["due_at"]
-            except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                record = _photo_info(sidecar, experiment)
+                slot = _slot_of(record)
+                if slot is None or slot[0] != since or slot[1] <= after_slot:
+                    continue
+                due = start + timedelta(seconds=slot[1] * experiment["interval_s"])
+                if record["schedule"]["due_at"] != due.isoformat():
+                    raise ValueError("the slot and its due time disagree")
+                if due > datetime.fromisoformat(record["timestamp"]):
+                    raise ValueError("the photo predates its slot")
+                _check_jpeg(sidecar.with_suffix(".jpg"))
+                named[slot[1]] = due.isoformat()
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError, FileNotFoundError):
+                # An incomplete pair cannot claim a slot. Other I/O errors leave its
+                # status uncertain, so the scheduler retries before exposing again.
                 continue
     return named
 
 
 def _slot_of(record: dict) -> tuple[str, int] | None:
-    """The scheduled slot a photo's info file names, `(schedule start, slot)`; None for a photo
-    taken by hand, or saved before #488."""
+    """The scheduled slot named by the photo, absent on manual photos and before #488."""
     schedule = record.get("schedule")
-    if not isinstance(schedule, dict):
+    if schedule is None:
         return None
-    return schedule["since"], int(schedule["slot"])
+    if not isinstance(schedule["since"], str) or type(schedule["slot"]) is not int or schedule["slot"] < 1:
+        raise ValueError("invalid photo schedule")
+    return schedule["since"], schedule["slot"]
 
 
 def _taken_at_from_name(sidecar: Path) -> str | None:
@@ -540,35 +706,68 @@ def _record_capture(record: dict, path: str, *, calibration: str | None, added_l
     )
 
 
-def _save_photo(image: np.ndarray, metadata: dict, experiment: dict | None = None) -> dict:
+def _stage_file(cleanup: ExitStack, path: Path, payload: bytes) -> None:
+    """Never reuse an interrupted write. Flush data before making the final name visible."""
+    with path.open("xb") as stream:
+        cleanup.callback(path.unlink, missing_ok=True)
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _sync_directory(folder: Path) -> None:
+    # Sync both renames together. Some filesystems reject fsync on directories. The two
+    # files are already visible in that case, so still add the row and report the problem.
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        logger.warning("Could not sync photo directory %s after saving the files", folder, exc_info=True)
+
+
+def _save_photo(
+    image: np.ndarray, metadata: dict, experiment: dict | None = None, *, taken_at: datetime | None = None
+) -> dict:
     """Write a full-res JPEG plus a JSON sidecar of `metadata`, return the combined record.
 
-    Both are written under temporary names and renamed, sidecar first, so a crash never leaves
-    half a file and a JPEG the gallery can see always has its sidecar."""
-    timestamp = datetime.now(timezone.utc)
+    Stage and sync both before publication. Publish the sidecar first, so a JPEG
+    the gallery can see always has its sidecar. A power cut can leave a lone sidecar
+    or a hidden temporary file. Neither counts as a photo on restart."""
+    timestamp = taken_at or datetime.now(timezone.utc)
     day_dir, path_prefix, url_prefix = _photo_dir(timestamp, experiment)
     day_dir.mkdir(parents=True, exist_ok=True)
 
     stem = timestamp.strftime("%H%M%S_%f")
     jpeg_path = day_dir / f"{stem}.jpg"
     json_path = day_dir / f"{stem}.json"
-    record = {"timestamp": timestamp.isoformat(), **metadata}
+    record = {**metadata, "timestamp": timestamp.isoformat()}
 
     jpeg_tmp = day_dir / f".{stem}.jpg.tmp"
     json_tmp = day_dir / f".{stem}.json.tmp"
     replayed = metadata.get("replayed_from")
     description = f"Replayed from {Path(replayed).name} by the test bench, not taken by a camera" if replayed else None
     quality = metadata.get("photo_quality") or photo_quality_in_use()
-    jpeg_tmp.write_bytes(array_to_jpeg(image, description, **quality))
-    json_tmp.write_text(json.dumps(record, indent=2, default=str))
-    # Until `take_photo` has added the row (it discards the path), adoption skips this photo.
-    _saving.add(f"{path_prefix}/{stem}")
-    try:
-        json_tmp.replace(json_path)
-        jpeg_tmp.replace(jpeg_path)
-    except BaseException:
-        _saving.discard(f"{path_prefix}/{stem}")
-        raise
+    with ExitStack() as cleanup:
+        # The exclusive temporary name also serializes any two writes at the exact same
+        # clock reading. Never replace an existing pair after a clock correction.
+        _stage_file(cleanup, jpeg_tmp, array_to_jpeg(image, description, **quality))
+        if os.path.lexists(jpeg_path) or os.path.lexists(json_path):
+            raise FileExistsError(f"A photo already exists at {jpeg_path}. Check the rig clock.")
+        _stage_file(cleanup, json_tmp, json.dumps(record, indent=2, default=str).encode())
+        path = f"{path_prefix}/{stem}"
+        _saving.add(path)  # adoption must leave this photo's row to take_photo
+        try:
+            json_tmp.replace(json_path)
+            cleanup.callback(json_path.unlink, missing_ok=True)
+            jpeg_tmp.replace(jpeg_path)
+            cleanup.pop_all()
+            _sync_directory(day_dir)
+        except BaseException:
+            _saving.discard(path)
+            raise
 
     return {
         "date": timestamp.strftime("%Y-%m-%d"),
@@ -579,22 +778,54 @@ def _save_photo(image: np.ndarray, metadata: dict, experiment: dict | None = Non
     }
 
 
-def _photo_roots(experiment_id: int | None = None) -> list[tuple[Path, str, str]]:
-    """Every folder of day folders: `(folder, path prefix, url prefix)`, rig first. With
-    `experiment_id`, only that experiment's stills (none before its first start); LookupError
-    for an unknown experiment."""
+def _photo_roots(experiment_id: int | None = None) -> Iterator[tuple[Path, str, str]]:
+    """Roots of day folders. Trust the configured roots, but never follow links
+    within them. With an ID, only that experiment (LookupError if unknown)."""
+    root = experiments_root()
     if experiment_id is not None:
         folder = database.get_experiment(experiment_id)["folder"]
-        if folder is None:
-            return []
-        stills = f"{folder}/stills"
-        return [(experiments_root() / stills, f"experiments/{stills}", f"/experiment-files/{stills}")]
-    roots = [(photos_root(), "rig", "/photos")]
-    if experiments_root().exists():
-        for folder in sorted(p for p in experiments_root().iterdir() if p.is_dir()):
-            stills = f"{folder.name}/stills"
-            roots.append((folder / "stills", f"experiments/{stills}", f"/experiment-files/{stills}"))
-    return roots
+        names = [folder] if folder else []
+    else:
+        yield photos_root(), "rig", "/photos"
+        if not root.is_dir():
+            return
+        names = sorted(p.name for p in root.iterdir())
+    for name in names:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            continue
+        folder = root / name
+        stills = folder / "stills"
+        if not folder.is_symlink() and not stills.is_symlink():
+            yield stills, f"experiments/{name}/stills", f"/experiment-files/{name}/stills"
+
+
+def _gallery_days(experiment_id: int | None) -> dict[str, list[tuple[Path, str, str]]]:
+    """Group days across experiments so the newest page need only open the newest days."""
+    days = {}
+    for root, path_prefix, url_prefix in _photo_roots(experiment_id):
+        try:
+            with os.scandir(root) as entries:
+                for day in entries:
+                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day.name) and day.is_dir(follow_symlinks=False):
+                        days.setdefault(day.name, []).append((root / day.name, path_prefix, url_prefix))
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # no stills yet or purged while listing
+    return days
+
+
+_JPEG_NAME = re.compile(r"\d{6}_\d{6}\.jpg")
+
+
+def _day_stems(days: list[tuple[Path, str, str]]) -> Iterator[tuple[str, Path, str, str]]:
+    """Stream valid file names, ignoring resource forks, temporary files and links."""
+    for folder, path_prefix, url_prefix in days:
+        try:
+            with os.scandir(folder) as entries:
+                for item in entries:
+                    if _JPEG_NAME.fullmatch(item.name) and item.is_file(follow_symlinks=False):
+                        yield item.name[:-4], folder, path_prefix, url_prefix
+        except (FileNotFoundError, NotADirectoryError):
+            continue
 
 
 # A photo's place in time, `YYYY-MM-DDTHHMMSS_ffffff` (its UTC day folder, "T", its file stem).
@@ -610,40 +841,40 @@ def list_recent_captures(
     """Most recent photos first, from rig/ and every experiment's stills, or only one
     experiment's with `experiment_id`. With `before` (a PHOTO_KEY), only photos taken before it:
     the next page back in time."""
-    found: list[tuple[str, str, Path, str, str]] = []
-    for root, path_prefix, url_prefix in _photo_roots(experiment_id):
-        if not root.exists():
+    days = _gallery_days(experiment_id)
+    found = []
+    for day in sorted(days, reverse=True):
+        if before is not None and day > before[:10]:
             continue
-        newest: list[tuple[str, str, Path, str, str]] = []
-        for day_dir in sorted((p for p in root.iterdir() if p.is_dir()), reverse=True):
-            if before is not None and day_dir.name > before[:10]:
-                continue
-            for jpeg_path in sorted(day_dir.glob("*.jpg"), reverse=True):
-                if before is not None and f"{day_dir.name}T{jpeg_path.stem}" >= before:
-                    continue
-                newest.append((day_dir.name, jpeg_path.stem, jpeg_path, path_prefix, url_prefix))
-            if len(newest) >= limit:
-                break
-        found += newest[:limit]
-    found.sort(key=lambda f: (f[0], f[1]), reverse=True)
+        candidates = (item for item in _day_stems(days[day]) if before is None or f"{day}T{item[0]}" < before)
+        for stem, folder, prefix, url in heapq.nlargest(limit - len(found), candidates, key=lambda x: x[0]):
+            found.append((day, stem, folder / f"{stem}.jpg", prefix, url))
+        if len(found) >= limit:
+            break
 
     entries: list[dict] = []
-    for day, stem, jpeg_path, path_prefix, url_prefix in found[:limit]:
+    for day, stem, jpeg_path, path_prefix, url_prefix in found:
         json_path = jpeg_path.with_suffix(".json")
         record: dict = {}
-        if json_path.exists():
-            try:
-                record = json.loads(json_path.read_text())
-            except json.JSONDecodeError:
-                logger.warning("Corrupt sidecar JSON, skipping metadata: %s", json_path)
+        try:
+            if not stat.S_ISREG(json_path.lstat().st_mode):
+                raise ValueError("invalid photo record")
+            info = json.loads(json_path.read_text())
+            if not isinstance(info, dict):
+                raise ValueError("expected an object")
+            record = info
+        except FileNotFoundError:
+            pass
+        except (ValueError, OSError):
+            logger.warning("Unreadable sidecar, skipping metadata: %s", json_path)
         entries.append(
             {
+                **record,
                 "date": day,
                 "filename": jpeg_path.name,
                 "url": f"{url_prefix}/{day}/{jpeg_path.name}",
                 "path": f"{path_prefix}/{day}/{stem}",
                 "key": f"{day}T{stem}",
-                **record,
             }
         )
     return _with_database_rows(entries)
@@ -656,16 +887,12 @@ def capture_hours(experiment_id: int | None = None) -> list[dict]:
     `experiment_id`, only that experiment's photos."""
     counts: dict[str, int] = {}
     first: dict[str, tuple[str, str]] = {}  # hour: (stem, path) of its earliest photo
-    for root, path_prefix, _url_prefix in _photo_roots(experiment_id):
-        if not root.exists():
-            continue
-        for day_dir in (p for p in root.iterdir() if p.is_dir()):
-            for jpeg_path in day_dir.glob("*.jpg"):
-                stem = jpeg_path.stem
-                hour = f"{day_dir.name}T{stem[:2]}"
-                counts[hour] = counts.get(hour, 0) + 1
-                if hour not in first or stem < first[hour][0]:
-                    first[hour] = (stem, f"{path_prefix}/{day_dir.name}/{stem}")
+    for day, folders in _gallery_days(experiment_id).items():
+        for stem, _, path_prefix, _ in _day_stems(folders):
+            hour = f"{day}T{stem[:2]}"
+            counts[hour] = counts.get(hour, 0) + 1
+            if hour not in first or stem < first[hour][0]:
+                first[hour] = (stem, f"{path_prefix}/{day}/{stem}")
     return [
         {"hour": h, "count": counts[h], "first": first[h][1]} for h in sorted(counts, reverse=True)
     ]
@@ -674,15 +901,22 @@ def capture_hours(experiment_id: int | None = None) -> list[dict]:
 def photo_file(path: str) -> Path | None:
     """The JPEG for a gallery `path` (as list_recent_captures gives it), or None if there is no
     such photo. Raises ValueError for anything not shaped like a gallery path."""
-    match = _PHOTO_PATH.match(path)
+    match = _PHOTO_PATH.fullmatch(path)
     if match is None:
         raise ValueError(f"not a photo path: {path!r}")
     prefix, day, stem = match.groups()
-    for root, path_prefix, _url_prefix in _photo_roots():
-        if path_prefix == prefix:
-            jpeg_path = root / day / f"{stem}.jpg"
-            return jpeg_path if jpeg_path.exists() else None
-    return None
+    # The validated prefix already identifies the folder. Avoid walking the entire
+    # experiments directory for each thumbnail, crop, and tag lookup.
+    if prefix == "rig":
+        root = photos_root()
+    else:
+        root = experiments_root() / prefix.removeprefix("experiments/")
+        if root.parent.is_symlink() or root.is_symlink():
+            return None
+    jpeg_path = root / day / f"{stem}.jpg"
+    if jpeg_path.parent.is_symlink() or jpeg_path.is_symlink():
+        return None
+    return jpeg_path if jpeg_path.is_file() else None
 
 
 def _with_database_rows(entries: list[dict]) -> list[dict]:
@@ -734,6 +968,7 @@ def start_experiment(experiment_id: int, *, stop_running: bool = False) -> dict:
     """Start or resume. The first start makes `experiments/<start date>_<uuid[:8]>/` and refuses
     one that already exists, so two experiments can never share a folder."""
     now = _now()
+    previous = database.running_experiment() if stop_running else None
     experiment = database.get_experiment(experiment_id)
     folder = None
     if experiment["state"] == "set up":
@@ -754,6 +989,16 @@ def start_experiment(experiment_id: int, *, stop_running: bool = False) -> dict:
             (experiments_root() / folder).rmdir()
         raise
     _write_experiment_json(experiment)
+    if previous is not None:
+        # The switch stops the old period in the same transaction. A copy of its
+        # folder must not continue to say it is running.
+        try:
+            stopped = database.get_experiment(previous["id"])
+            if stopped["state"] == "stopped":
+                _write_experiment_json(stopped)
+        except (OSError, sqlite3.Error):
+            # The switch itself already committed. Do not tell the operator it failed.
+            logger.exception("Could not update the stopped experiment's folder record")
     return experiment
 
 
@@ -777,8 +1022,27 @@ def purge_confirmation(experiment: dict) -> str:
     return experiment["name"] or experiment["folder"]
 
 
+def _check_downloaded_sizes(experiment: dict, export: dict) -> None:
+    """A truncated file can be restored *after* a successful download. Verify lengths
+    on final Purge only, outside the write transaction. Each part's query closes
+    before the filesystem calls. A file still absent has no local copy to lose."""
+    folder = experiments_root() / experiment["folder"]
+    for n in range(1, (export["photo_parts"] or 0) + 1):
+        for item in database.export_part_files(export["id"], n):
+            source = folder / item["name"]
+            try:
+                info = source.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise database.ExperimentError(f"Could not check {item['name']}. Check storage and try again.") from exc
+            if not stat.S_ISREG(info.st_mode) or info.st_size != item["bytes"]:
+                raise database.ExperimentError(f"{item['name']} changed after the export. Check the file and export again.")
+
+
 def purge_experiment(
-    experiment_id: int, *, confirm: str, override_no_export: bool = False, covered_ids: Collection[int] | None = None
+    experiment_id: int, *, confirm: str, override_no_export: bool = False, covered_ids: Collection[int] | None = None,
+    checked_export: dict | None = None,
 ) -> dict:
     """Purge a stopped experiment (PLAN.md, *Purging an experiment*): delete its folder (photos
     and export zips) and its photo rows; its row stays as the record. Refused unless `confirm`
@@ -790,6 +1054,9 @@ def purge_experiment(
     experiment = database.get_experiment(experiment_id)
     if experiment["state"] != "stopped":
         raise database.ExperimentError("only a stopped experiment can be purged")
+    if _still_lock.locked():
+        # A capture started right before Stop can still be writing this folder.
+        raise database.ExperimentError("A photo is still being taken or saved. Wait for it to finish before purging.")
     if confirm.strip() != purge_confirmation(experiment):
         typed = confirm.strip() or "nothing"
         raise database.ExperimentError(
@@ -797,6 +1064,12 @@ def purge_experiment(
             f'"{purge_confirmation(experiment)}"'
         )
     if not override_no_export:
+        try:
+            missing = adopt_all_unrecorded_photos(experiment_id)
+        except (sqlite3.Error, RuntimeError, OSError) as exc:
+            raise database.ExperimentError(f"Could not check the saved photos, try again: {exc}") from exc
+        if missing:
+            raise database.ExperimentError(f"{missing} photos without a record. Preserve those files before purging.")
         export = database.complete_export(experiment_id)
         if export is None:
             raise database.ExperimentError(
@@ -804,8 +1077,13 @@ def purge_experiment(
             )
         if covered_ids is None:
             covered_ids = database.export_sent_coverage(export["id"])["sent_capture_ids"]
+        checked_export = export
+    if checked_export is not None:
+        _check_downloaded_sizes(experiment, checked_export)
     # Rows first: if deleting files then fails, no row points at a missing photo.
-    experiment = database.purge_experiment(experiment_id, now=_now(), covered_ids=covered_ids)
+    experiment = database.purge_experiment(
+        experiment_id, now=_now(), covered_ids=covered_ids,
+        export_started_at=checked_export["started_at"] if checked_export else None)
     folder = experiments_root() / experiment["folder"]
     try:
         shutil.rmtree(folder)

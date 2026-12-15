@@ -3,13 +3,14 @@ and their plots, the certainty map, the level overlay and the tripwire check. Th
 are in calibration_run.py."""
 
 import logging
+import sqlite3
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from PIL import Image
 
-from npec_rig import calibration_run, database, images, photo_tags, validation_store
+from npec_rig import calibration_run, database, images, photo_tags, settings, validation_store
 from npec_rig.calibration import (
     CalibrationArtifact,
     ScaleResidualSample,
@@ -544,6 +545,11 @@ def tripwire_check() -> dict:
     detections = photo_tags.detect_tags(array)
     del array
     result = check_tripwire(artifact.corner_baseline, detections)
+    # A manual result, labelled with its time. No inferred verdict for scheduled photos.
+    try:
+        settings.save_setting("LastTripwire", {"at": photo["timestamp"], "verdict": result.verdict})
+    except (OSError, sqlite3.Error):
+        logger.exception("Could not save the manual health check for Overview")
     return {
         "photo_url": photo["url"],
         "photo_flags": photo["flags"],

@@ -339,3 +339,39 @@ def test_a_photo_whose_size_could_not_be_known_is_tried_again_next_time() -> Non
 
 def _read_path(experiment_id: int, when: str, trays: dict[int, str]) -> str:
     return table_photo(experiment_id, _t(when), trays)
+
+
+def test_corrupt_first_photo_does_not_hide_later_dwell_warnings() -> None:
+    from npec_rig.captures import photo_file
+
+    experiment_id = _experiment()
+    bad = photo_file(_read_path(experiment_id, "01-01T00:00", {7: "NW"}))
+    bad.write_bytes(b"interrupted")
+    _read(experiment_id, "01-02T00:00", {9: "SE"})
+    _read(experiment_id, "01-03T00:00", {9: "SE"})
+    assert dwell.tray_stays(experiment_id)[9] == [dwell.Stay("SE", _t("01-02T00:00"), _t("01-03T00:00"))]
+
+
+def test_replacement_at_the_same_clock_time_refreshes_the_cached_positions() -> None:
+    experiment_id = _experiment()
+    _read(experiment_id, "01-01T00:00", {7: "NW"})
+    [photo] = database.captures_for_experiment(experiment_id)
+    when = database.tray_readings(photo["id"])["read_at"]
+    assert set(dwell.tray_stays(experiment_id)) == {7}
+    database.record_tray_readings(photo["id"], read_at=when, status="no trays found", trays=[])
+    assert dwell.tray_stays(experiment_id) == {}
+
+
+def test_retrying_an_unsized_photo_does_not_hide_another_reread_at_the_same_clock_time():
+    from npec_rig.captures import photo_file
+
+    experiment_id = _experiment()
+    photo_file(_read_path(experiment_id, "01-01T00:00", {7: "NW"})).unlink()
+    _read(experiment_id, "01-02T00:00", {9: "SE"})
+    assert set(dwell.tray_stays(experiment_id)) == {9}
+    second = database.captures_for_experiment(experiment_id)[1]["id"]
+    when = database.tray_readings(second)["read_at"]
+    database.record_tray_readings(second, read_at=when, status="no trays found", trays=[])
+    # The second photo gave the size for their shared calibration. The retry can now
+    # place tray 7, and the old reading of tray 9 should have been removed.
+    assert set(dwell.tray_stays(experiment_id)) == {7}

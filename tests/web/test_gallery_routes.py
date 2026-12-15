@@ -68,6 +68,40 @@ def test_gallery_image_rejects_bad_paths_and_sizes() -> None:
     assert client.get("/gallery/image/thumb/etc/2026-10-14/000000_000000").status_code == 422
 
 
+@pytest.fixture
+def gallery_folders(monkeypatch, tmp_path) -> None:
+    # These tests use dynamic gallery routes only. Keep partial files and duplicate
+    # tag examples out of the worker's shared static photo mount.
+    monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+
+
+def test_corrupt_original_is_reported_for_the_one_gallery_photo_only(gallery_folders) -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    damaged = client.post("/capture").json()["path"]
+    good = client.post("/capture").json()["path"]
+    captures.photo_file(damaged).write_bytes(b"partial jpeg")
+
+    for endpoint in ("api/captures/tags", "gallery/image/thumb", "gallery/image/screen", "gallery/image/green", "gallery/image/tags"):
+        response = client.get(f"/{endpoint}/{damaged}")
+        assert response.status_code == 409, (endpoint, response.text)
+        assert "could not be read" in response.json()["detail"]
+    assert client.get(f"/gallery/image/thumb/{good}").status_code == 200
+    assert captures.photo_file(damaged).read_bytes() == b"partial jpeg"
+
+
+def test_gallery_does_not_open_a_missing_photo_from_stored_tags(monkeypatch, gallery_folders) -> None:
+    _fake_tag_search(monkeypatch, [square_detection(226, 300, 180, 40)])
+    client = TestClient(app)
+    path = client.post("/capture").json()["path"]
+    assert client.get(f"/api/captures/tags/{path}").status_code == 200
+    captures.photo_file(path).unlink()
+
+    assert client.get(f"/api/captures/tags/{path}").status_code == 404
+    # Reprocess can still use the stored tag and any masks.
+    assert [tag.tag_id for tag in photo_tags.photo_tags_for(path)] == [226]
+
+
 def test_api_captures_pages_back_with_before() -> None:
     client = TestClient(app)
     for _ in range(3):
@@ -185,6 +219,28 @@ def test_photo_tags_lists_each_tag_with_its_role_and_is_searched_once(monkeypatc
     assert len(searches) == 1
 
 
+def test_gallery_flags_both_sightings_of_a_duplicate_tray_id_even_without_calibration(
+    monkeypatch, isolated_calibration_dir, gallery_folders,
+) -> None:
+    # Repeated calibration IDs are legitimate on separate sheets. A repeated tray ID
+    # cannot identify either tray, even when neither has an outline.
+    _fake_tag_search(monkeypatch, [
+        square_detection(226, 300, 180, 40), square_detection(226, 700, 180, 40),
+        square_detection(230, 900, 180, 40), square_detection(310, 100, 400, 40),
+        square_detection(310, 700, 400, 40),
+    ])
+    client = TestClient(app)
+    path = client.post("/capture").json()["path"]
+
+    found = client.get(f"/api/captures/tags/{path}").json()
+
+    assert [(t["id"], t.get("sightings")) for t in found] == [
+        (226, 2), (226, 2), (230, None), (310, None), (310, None),
+    ]
+    assert [t["centre_px"] for t in found[:2]] == [[300, 180], [700, 180]]
+    assert all(t["placement"] is None for t in found if t["role"] == "tray")
+
+
 def test_photo_tags_reads_an_experiment_still_and_refuses_bad_paths(monkeypatch, isolated_calibration_dir) -> None:
     searches = _fake_tag_search(monkeypatch, [square_detection(12, 500, 500, 40)])
     client = TestClient(app)
@@ -216,6 +272,33 @@ def test_tags_image_is_a_marked_screen_copy_made_once(monkeypatch) -> None:
     assert client.get(f"/gallery/image/tags/{path}").content == marked.content
     assert len(searches) == 1
     assert client.get("/gallery/image/tags/rig/2020-01-01/000000_000000").status_code == 404
+
+
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_shelf_overlay_identifies_each_disc_once_even_before_calibration_and_at_the_edge(
+    monkeypatch, isolated_calibration_dir, gallery_folders, calibrated,
+) -> None:
+    from npec_rig.camera import CameraManager, SyntheticBackend
+    from npec_rig.text_render import TextLayer
+
+    if calibrated:
+        _layout_2_calibration(monkeypatch)
+    _fake_tag_search(monkeypatch, [square_detection(226, 250, 400, 40), square_detection(226, 620, 870, 40)])
+    CameraManager.set_instance(CameraManager(SyntheticBackend(width=1200, height=900)))
+    client = TestClient(app)
+    path = client.post("/capture").json()["path"]
+    assert client.get(f"/api/captures/tags/{path}").status_code == 200
+    labels = []
+    render = TextLayer.text
+
+    def remember(self, text, org, *args, **kwargs):
+        labels.append((text, org))
+        render(self, text, org, *args, **kwargs)
+
+    monkeypatch.setattr(TextLayer, "text", remember)
+    assert client.get(f"/gallery/image/tags/{path}").status_code == 200
+    assert sorted(x for text, (x, y) in labels if "226" in text) == [250, 620]
+    assert all(0 < y < 900 for text, (x, y) in labels)
 
 
 def test_the_mats_laid_mark_is_left_out_of_the_tagged_image_but_not_other_warnings() -> None:
@@ -390,6 +473,28 @@ def test_show_tags_again_keeps_a_reading_that_has_areas(monkeypatch, isolated_ca
 
     client.get(f"/api/captures/tags/{path}")
     assert client.get(f"/api/captures/trays/{path}").json()["read_at"] == first["read_at"]
+
+
+def test_show_tags_keeps_unchanged_tag_only_readings_but_picks_up_changed_detections(
+    monkeypatch, isolated_calibration_dir, gallery_folders,
+) -> None:
+    # Repeated visits to a shelf photo must not rewrite a successful tag-only
+    # reading or force another exclusion pass over an old experiment.
+    from npec_rig import images
+
+    _layout_2_calibration(monkeypatch)
+    _fake_tag_search(monkeypatch, [square_detection(226, 300, 180, 40)])
+    client = TestClient(app)
+    path = client.post("/capture").json()["path"]
+    first = client.get(f"/api/captures/tags/{path}").json()
+    initial = tray_readings.photo_readings(path)
+    assert initial["trays"][0]["found"] == "tag only"
+    assert client.get(f"/api/captures/tags/{path}").json() == first
+    assert tray_readings.photo_readings(path)["read_at"] == initial["read_at"]
+
+    images.store_tag_detections(path.removeprefix("rig/"), [square_detection(226, 600, 180, 40)])
+    assert client.get(f"/api/captures/tags/{path}").json()[0]["placement"]["found"] == "tag only"
+    assert tray_readings.photo_readings(path)["trays"][0]["centre_px"] == [600, 180]
 
 
 def test_show_tags_reads_again_a_photo_whose_areas_were_not_worked_out(monkeypatch, isolated_calibration_dir) -> None:

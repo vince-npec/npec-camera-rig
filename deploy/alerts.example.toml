@@ -1,0 +1,12 @@
+# Copy to a private 0600 file outside the source tree. No delivery until explicitly enabled.
+enabled = false
+host = "relay.example.invalid"
+port = 587
+security = "starttls"
+sender = "chamber@example.invalid"
+recipient = "rig-team@example.invalid"
+
+# A single team alias avoids partial delivery across multiple recipients.
+# If the approved relay needs a login, supply both keys in the private copy.
+# username = ""
+# password = ""

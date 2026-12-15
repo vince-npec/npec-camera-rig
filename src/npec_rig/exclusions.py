@@ -8,6 +8,8 @@ program, ramp length or light level is assumed (Aaron, 2026-11-07).
 """
 
 import statistics
+import threading
+from collections import Counter, deque
 from datetime import UTC, datetime
 
 from npec_rig import database
@@ -104,12 +106,14 @@ def visits(photos: list[dict]) -> list[bool]:
     tag on a tray, too abnormal to measure; Aaron, 2026-10-28, #315). The usual level is the
     median of the same tray's areas in the VISIT_USUAL photos before; a tray with fewer is not
     judged. The photos between two visits at most VISIT_GAP photos apart are visits too."""
-    history: dict[int, list[float]] = {}
+    history: dict[int, deque[float]] = {}
     marks = []
     for photo in photos:
         mark = bool(photo.get("shared_tray"))
         for tray, area in photo["areas"].items():
-            before = history.setdefault(tray, [])[-VISIT_USUAL:]
+            if tray not in history:
+                history[tray] = deque(maxlen=VISIT_USUAL)
+            before = history[tray]
             if len(before) == VISIT_USUAL:
                 usual = statistics.median(before)
                 ratio = area / usual if usual > 0 else float("inf")
@@ -123,33 +127,93 @@ def visits(photos: list[dict]) -> list[bool]:
     return marks
 
 
+# The window is a performance choice, not a cut-off in the method. If it does not
+# contain the full context needed by the rules above we use the whole experiment.
+_WINDOW = 64
+_update_lock = threading.Lock()
+# The last successful calculation in this process only. Neither restart nor switching
+# experiments can inherit a partial calculation. The application is the sole DB writer.
+_checkpoint: tuple[str, int, int, int] | None = None  # database, experiment, reading revision, max capture ID
+
+
+def _tail_start(photos: list[dict], own: list[int], areas: dict[int, dict[int, float]]) -> int | None:
+    """Earliest row to rewrite for one chronological append. None requests a full pass.
+
+    A new exposure can only add the final 3-photo ramp. In turn, the eligibility of
+    these three for visits can change, so the preceding VISIT_GAP eligible photos may
+    need revising. Their own visit marks can depend on VISIT_GAP more predecessors.
+    Verify a full median history for each tag used anywhere in those two ranges or
+    the final three. Exclude the first two captures in the window from this proof:
+    earlier exposures outside the window could change their ramp status.
+    """
+    captures = [i for i, p in enumerate(photos) if p["purpose"] == "capture"]
+    if len(captures) < 5 or captures[-1] != len(photos) - 1:
+        return None
+    prior = [i for i in own if captures[2] <= i < captures[-3]]
+    if len(prior) < 2 * VISIT_GAP:
+        return None
+    check_from = prior[-2 * VISIT_GAP]
+    counts = Counter()
+    for i in own:
+        if i < captures[2]:
+            continue
+        tags = areas[photos[i]["id"]].keys()
+        if i >= check_from and any(counts[tag] < VISIT_USUAL for tag in tags):
+            return None
+        counts.update(tags)
+    return prior[-VISIT_GAP]
+
+
+def _decisions(experiment_id: int, photos: list[dict], *, bounded: bool) -> list[dict] | None:
+    """The same light, median and gap rules for a full or bounded calculation."""
+    names = light_exclusions(photos)["exclusions"]
+    # Three consecutive dark captures cannot extend a visit or change a prior light
+    # decision. At dawn the ordinary history checks apply again.
+    if bounded and names[-3:] == ["lights off"] * 3:
+        return [{"capture_id": photos[-1]["id"], "name": "lights off", "norm_e": None, "limit_fraction": None}]
+    lit = [i for i, p in enumerate(photos) if p["purpose"] == "capture" and names[i] is None]
+    areas, shared = database.visit_inputs(experiment_id, [photos[i]["id"] for i in lit])
+    own = [i for i in lit if photos[i]["id"] in areas]
+    start = _tail_start(photos, own, areas) if bounded else 0
+    if start is None:
+        return None
+    seen = visits([{"areas": areas[photos[i]["id"]], "shared_tray": photos[i]["id"] in shared} for i in own])
+    for i, visit in zip(own, seen):
+        if visit:
+            names[i] = "visit"
+    return [{"capture_id": photos[i]["id"], "name": names[i], "norm_e": None, "limit_fraction": None}
+            for i in range(start, len(photos))]
+
+
 def update(capture: dict) -> None:
-    """Work out again, and save, the exclusions of photo `capture`'s experiment (its rig.db row):
-    a new photo can change earlier ones (the photo before it joins a ramp). A photo in no
-    experiment has no neighbours, so only lights off. A light exclusion wins over a
-    visit (metrology log 17.9)."""
+    """Save exclusions for the whole experiment or a verified chronological append.
+
+    A failed or interrupted update, an intervening reading, a gap in IDs, an older photo,
+    or insufficient history forces a full calculation. Serialize calculations so a slower
+    earlier pass never overwrites a later one. Never hold a SQLite transaction between
+    queries or while computing medians. A light exclusion wins over a visit (17.9).
+    """
+    global _checkpoint
     experiment_id = capture.get("experiment_id")
-    photos = database.captures_for_experiment(experiment_id) if experiment_id else [capture]
-    result = light_exclusions(photos)
-    names = result["exclusions"]
-    if experiment_id:
-        areas = database.experiment_tray_areas(experiment_id)
-        shared = database.experiment_shared_tray_photos(experiment_id)
-        # Lit photos taken as captures with their trays read only, as in the review: a light
-        # exclusion's areas would move the usual level, and a photo not read has none to judge.
-        own = [i for i, p in enumerate(photos)
-               if p.get("purpose", "capture") == "capture" and names[i] is None and p["id"] in areas]
-        seen = visits([
-            {"taken_at": photos[i]["taken_at"], "areas": areas[photos[i]["id"]], "shared_tray": photos[i]["id"] in shared}
-            for i in own
-        ])
-        for i, visit in zip(own, seen):
-            if visit:
-                names[i] = "visit"
-    database.record_exclusions(
-        # norm_e and limit_fraction belong to the norm of 17.8, gone since #382: saved empty, the
-        # columns removed in #384.
-        [{"capture_id": p["id"], "name": name, "norm_e": None, "limit_fraction": None}
-         for p, name in zip(photos, names)],
-        worked_out_at=datetime.now(UTC).isoformat(),
-    )
+    if not experiment_id:
+        name = light_exclusions([capture])["exclusions"][0]
+        database.record_exclusions(
+            [{"capture_id": capture["id"], "name": name, "norm_e": None, "limit_fraction": None}],
+            worked_out_at=datetime.now(UTC).isoformat())
+        return
+    with _update_lock:
+        previous, _checkpoint = _checkpoint, None
+        path = str(database.db_path())
+        revision, last_read = database.reading_revision()
+        current = capture["id"]
+        rows = None
+        if last_read == current and previous == (path, experiment_id, revision - 1, current - 1):
+            photos = database.exclusion_photos(experiment_id, latest_id=current, limit=_WINDOW)
+            if photos and photos[-1]["id"] == current:
+                rows = _decisions(experiment_id, photos, bounded=len(photos) == _WINDOW)
+        if rows is None:
+            photos = database.exclusion_photos(experiment_id)
+            rows = _decisions(experiment_id, photos, bounded=False)
+        database.record_exclusions(rows, worked_out_at=datetime.now(UTC).isoformat(), experiment_id=experiment_id)
+        if photos:
+            _checkpoint = (path, experiment_id, revision, max(p["id"] for p in photos))

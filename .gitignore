@@ -37,3 +37,8 @@ hardware/**/*.json
 
 # Third-party CAD references fetched by scripts, not ours to commit
 hardware/reference/pi5_step/
+
+# Local rig supervision
+alerts.toml
+*.alerts.json
+*.instance.lock

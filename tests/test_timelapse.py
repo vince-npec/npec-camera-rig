@@ -991,3 +991,52 @@ def test_ffmpeg_failing_after_a_frame_is_stopped_and_its_part_file_removed(exper
     # Stopped and waited for by the time the failure is reported: not running, not a zombie.
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
+
+
+def test_movie_selection_ignores_shared_ids_and_uses_half_open_time_bounds(experiment):
+    hour = timedelta(hours=1)
+    _photo(experiment, START - hour, tray_id=2)
+    _photo(experiment, START, tray_id=4, others=((5, (900, 200), None), (5, (1200, 200), None)))
+    _photo(experiment, START + hour, tray_id=7)
+    assert timelapse.experiment_trays(experiment, start=START, end=START + hour) == [4]
+    assert database.positioned_trays_in_range(experiment, START.isoformat(), (START + hour).isoformat()) == [4]
+    assert database.experiment_tray_positions(experiment, tray_id=5) == []
+    assert database.experiment_tray_positions(experiment, tray_id=7, end=(START + hour).isoformat()) == []
+
+
+def test_movie_job_drops_other_trays_cells_without_changing_map_labels_or_moves(experiment):
+    from tests.helpers import TABLE_STEM
+
+    _slot_grid_table()
+    hour = timedelta(hours=1)
+    for i, slot in enumerate(["North 2", "South 5"]):
+        _photo(experiment, START + i * hour, calibration=TABLE_STEM, centre=_place(slot),
+               others=((7, _place("North 5"), None), (8, _place("South 4"), None)))
+    request = dict(tray_id=4, start=START, end=START + 2 * hour, per_hour=1)
+    full = timelapse.choose_frames(experiment, **request)["frames"]
+    compact = timelapse.choose_frames(experiment, compact=True, **request)["frames"]
+    assert len(full) == len(compact) == 2
+    for original, video in zip(full, compact):
+        assert len(original["readings"]["trays"]) == 3
+        assert "readings" not in video
+        assert {k: v for k, v in original.items() if k != "readings"} == video
+        assert len(video["map_trays"]) == 3
+    assert compact[-1]["since_move"] == 0
+
+
+@pytest.mark.parametrize(("platform", "alias", "limits", "cap"), [
+    ("linux", False, (-1, -1), timelapse.MEMORY_LIMIT_BYTES),
+    ("linux", False, (GB, 2 * GB), GB),
+    ("linux", False, (2 * GB, 2 * GB), timelapse.MEMORY_LIMIT_BYTES),
+    ("darwin", True, (-1, -1), None),
+])
+def test_video_child_memory_limit_preserves_stricter_parent_limits(monkeypatch, platform, alias, limits, cap):
+    from types import SimpleNamespace
+
+    calls = []
+    monkeypatch.setattr(timelapse, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(timelapse, "resource", SimpleNamespace(
+        RLIMIT_AS=1, RLIMIT_RSS=1 if alias else 2, RLIM_INFINITY=-1,
+        getrlimit=lambda key: limits, setrlimit=lambda key, pair: calls.append((key, pair))))
+    timelapse._set_child_limit()
+    assert calls == ([] if cap is None else [(1, (cap, cap))])

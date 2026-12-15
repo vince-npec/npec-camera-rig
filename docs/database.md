@@ -165,6 +165,16 @@ Results worked out once per photograph, so they are not worked out again on ever
 
 Primary key: `source` and `kind` together.
 
+### Experiment changes and schedule reads
+
+Start, Resume, Stop, edits, Discard and Purge acquire the SQLite write lock with
+`BEGIN IMMEDIATE` before checking the experiment's state. This prevents a concurrent
+Purge from completing halfway through Resume and leaving a purged experiment in the
+only running period. Schedule reads take a short read transaction for the open period,
+owner and current settings. They release it before the camera call. The connection
+timeout remains `settings.LOCK_WAIT_S`, 10 seconds by default. After a busy response,
+refresh the experiment list before repeating an action.
+
 ### `experiment`: the dwell limit
 
 Version 15 (#332) adds one column. Its other columns are described where they are made, in
@@ -187,8 +197,9 @@ other locations together), and then in the one it was in longest in that time; s
 misses and the tray taken off the table for up to 48 hours do not break its stay. A tray missing
 for more than 48 hours (`NOT_SEEN_FOR`, as for trays not found) was taken away: its stay ends at
 its last photo, it is not warned for, and when it is found again it starts a new stay, even in the
-same location. The warning counts a stay from its first photo to the time it is shown. Nothing about table locations or
-stays is stored: they are worked out from `tray_reading` each time.
+same location. The warning counts a stay from its first photo to the time it is shown.
+The app derives stays from `tray_reading` and caches up to two experiments in memory.
+It refreshes after a reading or calibration change and retries missing photo sizes.
 
 ### `experiment_hidden_tray`
 
@@ -504,14 +515,21 @@ for readings saved before version 25, or when the method could not run.
 ### `exclusion`
 
 Exclusions (#288, `GLOSSARY.md`): why a photo's plant areas are left out of averages and
-exports. The areas themselves are kept. Each time a photo is read, every photo of its
-experiment is worked out again and saved, because a new photo can change earlier ones: "light
-changing" when its exposure times analogue gain (E) lies strictly between the photo before and
-after, and those two photos; "lights off" when the camera reported its auto-exposure still
-searching (`capture.ae_state`; for photos before version 24, E of 200,000 or more). Only photos
-taken as captures get a name: validation, calibration and tripwire photos get NULL and are nobody's
-neighbour. The rules are in `exclusions.py` and metrology log 29 (#382), which replaced the light
-norm of 17.8.
+exports. The areas themselves are kept. A new photo can change earlier decisions. If exposure
+times analogue gain (E) lies strictly between the preceding and following values, all three
+photos are marked “light changing”. “Lights off” takes priority when the camera reported its
+auto-exposure still searching (`capture.ae_state`, or E of 200,000 or more before version 24).
+Validation, calibration and tripwire photos get NULL and are nobody's neighbour. The rules are in
+`exclusions.py` and metrology log 29 (#382), which replaced the light norm of 17.8.
+
+After a single new capture and reading in chronological order, the app checks the latest 64
+records for enough context to revise the final light ramp and any earlier visits affected.
+It checks the previous ten eligible areas for each relevant tag and both sides of the
+four-photo visit gap. Three consecutive dark captures need only a new dark row. Earlier
+decisions outside the recalculated range keep their original timestamps. A restart, an old
+photo added late, a reread, an interrupted save or insufficient history causes a full pass.
+The window changes the work done, never the light, area or visit rules. Run one application
+writer per database and restart after offline edits.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -545,7 +563,7 @@ Kept when an experiment is purged, with its `experiment` row.
 
 From version 22 (#65, #368). Export asks what goes in the export: the data (the CSVs,
 `datapackage.json`, the records, `experiment.json`), the photos with their records, or both. Only
-an export with the photos counts as complete for Purge.
+an export with Data and coverage of the photos counts as complete for Purge.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -558,11 +576,28 @@ SELECT id, started_at, data, photos, bytes FROM export ORDER BY id
 
 ### `export` in parts, and `export_part_sent`
 
-From version 23 (#368). An export is no longer stored on the rig. Export records what was ticked
-and the time its photos stop at, and is ready at once. Each part is zipped while it downloads:
-part 0 holds the README and, with Data ticked, the data; parts 1 and on hold the photos, at most
-1 GB each (`exports.PART_BYTES`). An export with the photos is complete for Purge once every photo
-part was sent to its last byte.
+From version 23 (#368). An export records what was ticked and the time its photos stop at.
+Part 0 holds the README and, with Data ticked, the data. The rig builds it in the background.
+Once published, that file fixes the folder name for every part, even after an experiment rename.
+Parts 1 and up hold the photos and records, zipped as they download in groups of up to
+1 GB of source data (`exports.PART_BYTES`).
+
+An export with Data and a Reprocess of the same experiment cannot run together. Purge checks
+one export for a fully sent data part and coverage of the current photos. A file missing at
+build time must still be missing. Each JPEG and JSON is checked separately. On normal
+Purge the rig checks the size of every remaining file in the export, including any
+restored from backup, before opening the delete transaction. If a running
+period, reading or exclusion changed after the export began, export again. Corrections to
+names or notes stay in the database even after Purge. Export again to include them in your copy.
+Sent means the server handed off the bytes. Open and verify all parts before confirming Purge.
+The existing explicit override can still discard unexported data.
+
+The final recovery scan must finish before a normal Purge. On a database or disk error
+the route returns HTTP 503. If a capture is in progress, Purge waits for a retry.
+A recovery scan cannot insert a capture into a purged experiment. A tray reader
+that finished after Purge checks the original path and ID under a write lock.
+Exclusion writes check that the experiment still exists unpurged, since SQLite
+can reuse capture IDs. See [Archive performance and recovery checks](archive-performance.md).
 
 | Column | Type | Meaning |
 |---|---|---|

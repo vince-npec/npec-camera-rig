@@ -1,4 +1,9 @@
-# Operator guide: focus, calibrate, validate
+# Operator guide to focus, calibration and validation
+
+For everyday use, see [a run from start to handover](daily-use.md) and
+[the tray and pot chart](tray-support.md). These calibration and area instructions
+cover the supported table workflow. On wide-angle shelves verify the individual
+view, hand-set focus, photos and IDs. Shelf area bands have not been established.
 
 For the person setting up an experiment on the rig. No photography background is assumed.
 
@@ -295,10 +300,12 @@ marked interrupted the same way at the next progress read, start or Stop, not on
 
 ## When Purge says photos have no record
 
-Before Purge, the rig adds a database row for every photo file that lacks one. If some cannot be
-added, the Purge dialog says how many, and Purge still goes ahead if you confirm it: those photos are
-deleted with the folder, and they were never in an export. To keep them, copy them off the rig first:
-`docs/recovering-photos.md` says what the files are and how.
+Before Purge, the rig tries to recover missing records from complete photo pairs.
+The dialog shows how many photos still have no record. These may never have reached
+an export. Copy them off the rig first using [the recovery guide](recovering-photos.md).
+Check the copies. Confirming Purge still deletes these files with the folder. If the
+count changes between the dialog and final check, review the new warning. A failed
+scan needs investigation. Do not retry a destructive action until you know its state.
 
 ## Why it is done this way
 

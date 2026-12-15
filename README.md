@@ -1,51 +1,53 @@
 # NPEC Camera Rig
 
-Plant growth monitoring for an environmental chamber. Runs on a Raspberry Pi 5 with a top-down
-Arducam 64MP camera and a Hailo AI accelerator, and serves a web interface directly from the Pi.
+A Raspberry Pi chamber console for scheduled plant photographs, AprilTag tray
+tracking, supported canopy-area readings, experiment exports and time lapses.
 
-## What it does
+## Start here
 
-- Captures the growth table on a schedule (10–60 frames/hour)
-- Measures **canopy area** per growth tray
-- Tracks **tray identity, position and rotation** via AprilTags
-- Reports **how much to trust each measurement**, and refuses to guess when the rig has been moved
-- Produces timelapses and CSV exports for experimenters
+This local engineering candidate targets the current camera-rig application at
+`2003078ecd71d1c41b6a7e2e42c204f95e1726f5`. It keeps database schema 29.
+It has not been commissioned on production hardware.
 
-## Status
+- **Operators** can open **Overview** on the chamber screen. Follow [a run from
+  start to handover](docs/daily-use.md), including manual versus scheduled saves,
+  storage checks, alerts and export verification.
+- **Researchers** can check [tray and pot support](docs/tray-support.md) and
+  [how calibration and validation work](docs/operator-guide.md). The single-table
+  and wide-angle shelf views have different limits. Shelf photos and IDs need
+  visual review. There is no validated shelf area or plant-height result.
+- **Rig managers** should first [rehearse on a laptop](docs/field-release.md), then
+  verify the approved spare, site configuration, backups and rollback path. Local
+  alerts work without email. [Optional team email](docs/monitoring.md) is off by default.
+- **Developers** can rerun the [verification suite](docs/verification.md),
+  [archive benchmarks](docs/archive-performance.md) and
+  [capture recovery checks](docs/capture-reliability.md).
 
-**M1 slice 1 (skeleton) done.** See [PLAN.md](PLAN.md) and [TODO.md](TODO.md).
+## Practice on a Mac or Linux laptop
 
-## Setup
+With `uv` installed, run the following in this checkout. The first install requires
+cached packages or network access. The rehearsal clears inherited service settings
+and binds only to this computer.
 
-Dependencies are managed with [`uv`](https://docs.astral.sh/uv/). The venv must use the system
-Python interpreter, not one `uv` downloads itself — `picamera2` is a system package, and
-`--system-site-packages` only works if the venv's Python version matches the one it was installed
-against.
-
-System packages from apt: `python3-opencv` and `python3-picamera2`, and `ffmpeg` for the
-time lapse videos (#64). On the rigs, `~/ansible-npec` installs all three. If a rig reports that
-`ffmpeg` is not installed, run `make packages HOST=<rig>` in `~/ansible-npec`.
-
-```bash
-uv venv --system-site-packages --python /usr/bin/python3 .venv
-uv pip install -e ".[dev]"
+```sh
+uv sync --frozen --extra dev --python 3.11
+uv pip install --python .venv/bin/python opencv-python-headless==5.1.0.95
+.venv/bin/python tools/preflight.py --demo
+.venv/bin/python tools/demo.py
 ```
 
-Use `uv run` for everything after that — no need to activate the venv:
+Open [the practice Overview](http://127.0.0.1:8765/overview). Control+C removes the
+temporary practice data. Use `tools/demo.py --setup`, `--shelf` or `--interruption`
+to practise other states. A rehearsal does not access the camera or send mail.
 
-```bash
-uv run pytest
-uv run uvicorn npec_rig.app:app --reload --reload-dir src --timeout-graceful-shutdown 5 \
-    --host 0.0.0.0 --port 8000
-```
+## On a Pi
 
-`--reload-dir src` keeps `WatchFiles` from watching the whole repo tree (it otherwise reloads on
-unrelated activity elsewhere in the checkout). `--timeout-graceful-shutdown 5` bounds the
-"Waiting for connections to close" reload hang — a browser continuously polling an endpoint (the
-live preview, the focus aid) keeps a connection in-flight indefinitely, so the default unbounded
-wait never resolves on its own; this caps it at 5 s instead of requiring a manual browser refresh.
-
-Not yet installed as a systemd service — see `deploy/npec-rig.service`.
+Follow the [installation and rollback guide](docs/field-release.md) before changing
+any system. The app uses the system Python with `--system-site-packages` for the
+approved Pi camera stack, OpenCV, and optional FFmpeg. Use one worker and the
+[existing service](deploy/README.md). Keep production and rehearsal data separate.
+To avoid a second server competing for the camera, do not launch a development server
+on a running chamber.
 
 ## Hardware
 
@@ -82,18 +84,19 @@ The largest geometric error in the system was solved with a pair of callipers. T
 
 ## Testing
 
-The fast tier is the default and the expensive tiers are opt-in, by construction:
+Run these commands only in an isolated development environment. The default
+test selection is unit tests except timing. The integration tier includes full
+resolution synthetic images. Use serial workers for that tier.
 
-```bash
-pytest                 # unit only — no hardware, budget <10s
-pytest -m hardware     # needs the camera
-pytest -m hailo        # needs the accelerator
-pytest -m integration  # full pipeline against fixture images
-pytest -m slow         # soak
+```sh
+.venv/bin/python -m pytest -q -rs
+.venv/bin/python -m pytest -q -rs -m integration -n 0
+.venv/bin/python -m pytest -q -rs -m timing -n 0
 ```
 
-**Do not run tests for documentation changes.** The previous attempt spent 223 seconds of every
-303-second run decoding 64MP frames. See the test-tier table in PLAN.md for what to run when.
+The optional Playwright checks, elapsed-time rehearsal and larger benchmarks are
+listed in [verification](docs/verification.md). Hardware tiers require an authorized
+spare and a separate test plan. Never run them on a live study.
 
 ## License
 

@@ -42,7 +42,6 @@ from npec_rig.tray_placement import (
     TrayPlacement,
     find_outlines,
     name_trays,
-    recut_short_blocks,
     nearest_slot,
     a1_bearing_deg,
     place_cells,
@@ -206,11 +205,7 @@ def found_trays(
     try:
         small = _small_copy(path)
         if small is not None:
-            outlines = find_outlines(small[0], scale_field, small[1])
-            # A block of touching trays holding fewer tags than outlines is re-cut from its tags:
-            # the grid cut cannot represent a tray lying off the block's grid (#577, metrology log
-            # 55 and 56.9). Every other block is left exactly as the cut had it.
-            outlines = recut_short_blocks(outlines, tags, small[0], scale_field, small[1])
+            outlines = find_outlines(small[0], scale_field, small[1], detections=tags)
         elif outlines := _saved_outlines(saved):
             pass
         else:
@@ -242,8 +237,9 @@ def read_photo(
     `_recount_blocker` finds nothing against it; otherwise grown again from the photo as a new
     read; and when neither can be done completely (the photo is gone, anything fails) nothing is
     saved: the saved reading stays as it was and `NotReprocessed` is raised (#483). With
-    `unless_measured`, a saved reading with plant areas from the same segmenter is kept and
-    returned as it is: Show tags, which would otherwise segment the photo on every tap (#282). With
+    `unless_measured`, keep a saved reading with plant areas from the same segmenter or a
+    complete tag-only reading with the same sightings. Show tags would otherwise segment or
+    rewrite the photo's reading on every tap (#282). With
     `held_on_lock`, a rig.db that stays locked at the save raises `SaveLocked`, holding the finished
     reading and its staged masks for the caller to save again (`finish_held`) instead of reading the
     photo again (#487); the caller then owns them."""
@@ -262,6 +258,8 @@ def _read_photo(path: str, *, reuse_mask: bool, unless_measured: bool, held_on_l
     if unless_measured and _saved_by_this_segmenter(saved):
         return capture_readings(record)
     tags = photo_tags.photo_tags_for(path)
+    if unless_measured and _same_tag_only_reading(saved, tags):
+        return capture_readings(record)
     status, placed = found_trays(path, tags, saved, record=record)
     # A tag seen with no tray found around it has no outline: nothing to measure (#331).
     outlined = [p for p in placed if p.outline is not None]
@@ -271,10 +269,10 @@ def _read_photo(path: str, *, reuse_mask: bool, unless_measured: bool, held_on_l
         recount = blocker is None
         if blocker is not None and not (photo_file(path) or Path()).is_file():
             raise NotReprocessed(f"{path}: the photo is gone and its saved masks cannot be counted again: {blocker}")
-    calibration, measures, cells, grown, new_masks = (
-        _measures(path, record["calibration"], outlined, recount, tags, record, saved, strict=reuse_mask)
-        if outlined else (None, [], [], [], None))
     size = _photo_size(path) if outlined else None
+    calibration, measures, cells, grown, new_masks = (
+        _measures(path, record["calibration"], outlined, recount, tags, record, saved, strict=reuse_mask, size=size)
+        if outlined else (None, [], [], [], None))
     # No area now, whether or not any tray was outlined (review of #334): a saved area is kept.
     _refuse_worse(path, saved, status, areas_lost=not measures)
     measured = dict(zip(map(id, outlined), measures, strict=True)) if measures else {}
@@ -400,7 +398,8 @@ def finish_held(held: Held) -> None:
                     segmentation.mask_file(held.path, kind).unlink(missing_ok=True)
             read_at = datetime.now(UTC).isoformat()
             held.saved = database.record_tray_readings(
-                held.capture_id, read_at=read_at, status=held.status, trays=held.trays, unless_read=held.unless_read)
+                held.capture_id, read_at=read_at, status=held.status, trays=held.trays, unless_read=held.unless_read,
+                expected_path=held.path)
             if not held.saved:
                 # Saved by someone else meanwhile (Show tags, Reprocess): theirs stands, with their masks.
                 discard_held(held)
@@ -419,7 +418,7 @@ def finish_held(held: Held) -> None:
     except Exception as exc:
         if rig_db_locked(exc):
             raise
-        # The reading is saved. `update` works out the whole experiment, so the next photo does it again.
+        # The reading is saved. A failed exclusion pass forces a full recalculation next time.
         logger.exception(
             "Could not work out the exclusions after saving the reading of %s; they wait for the next photo", held.path)
 
@@ -490,9 +489,22 @@ def _saved_by_this_segmenter(saved: dict | None) -> bool:
     return bool(saved) and any(t["segmenter"] == SEGMENTER.name for t in saved["trays"])
 
 
+def _same_tag_only_reading(saved: dict | None, tags: list[TagDetection]) -> bool:
+    """A shelf photo with no blue outlines has no area by design. Retry failed
+    segmentation of an outlined tray as before. Compare positions and multiplicity
+    too, as a new detector may have changed the sightings after the first read."""
+    if not saved or saved["status"] != "read" or not saved["trays"]:
+        return False
+    if any(t["found"] != "tag only" for t in saved["trays"]):
+        return False
+    before = sorted((t["tray_id"], *t["centre_px"]) for t in saved["trays"])
+    return before == sorted((d.tag_id, *d.centre) for d in tags if d.tag_id in TRAY_ID_RANGE)
+
+
 def _measures(
     path: str, photo_calibration: str, placed: list[TrayPlacement], recount: bool = False,
     tags: list[TagDetection] = (), record: dict | None = None, saved: dict | None = None, strict: bool = False,
+    size: tuple[int, int] | None = None,
 ) -> tuple[str | None, list[segmentation.PlantMeasure], list, list, tuple | None]:
     """The calibration used, each placed tray's plant measure, each one's cells with their plant
     by both methods and each 2 x 2 tray's A1 bearing (`_measured_cells`), and each tray's plant by
@@ -515,15 +527,22 @@ def _measures(
             try:
                 mask = segmentation.load_mask(path)
                 grown = segmentation.load_mask(path, segmentation.GROWN_MASK)
-            except Exception as exc:  # a truncated or corrupt mask file
+                # A readable PNG of another size silently clips the outlines, even to zero
+                # area. Both masks must match each other and the original if still present.
+                if mask is None or grown is None:
+                    raise ValueError("a saved mask is missing")
+                if mask.shape != grown.shape or (size is not None and mask.shape[::-1] != size):
+                    raise ValueError("saved mask dimensions disagree with the photo or each other")
+            except Exception as exc:  # a truncated, missing or mismatched mask file
                 if rig_db_locked(exc) or not (photo_file(path) or Path()).is_file():
                     raise
-                logger.exception("A saved mask of %s cannot be read: growing the photo again", path)
+                logger.exception("Cannot reuse the saved masks of %s: growing the photo again", path)
+                mask = grown = None  # drop any full-size mask before decoding the photo
                 recount = False
         if recount:
             levels = _saved_levels(saved, placed)
-            if mask is None or grown is None or any(level is None or level[1] is None for level in levels):
-                raise NotReprocessed(f"{path}: a saved mask or the saved levels are missing")
+            if any(level is None or level[1] is None for level in levels):
+                raise NotReprocessed(f"{path}: the saved levels are missing")
         else:
             mask, grown, levels = _segment(path, placed, tags, scale_field, strict=strict)
         # A tray with no cutoff (its box lay outside the photo) has no grown area (#483).
@@ -765,8 +784,8 @@ def _reference_tag(lookup, record: dict, tray_id: int) -> tuple[dict, TagDetecti
 
 
 def _tag_other_corner(tray: TrayPlacement, tag: TagDetection, record: dict) -> bool:
-    """Whether a 4 x 5 tray's tag lies on a different corner of the tray than in the tray's first
-    photo with a stored outline (`_reference_tag`): its cell names may then be swapped (#391). Only
+    """Whether a 4 x 5 tray's tag lies on a different corner than in the tray's first photo
+    with a unique ID and its own outline: its cell names may then be swapped (#391). Only
     a move along one axis (to the corner across the short side, or the one along the long side) is
     caught: a tray turned 180 degrees reads exactly the same as the tag moved to the diagonally
     opposite corner (`tag_corner` changes on both axes either way), so that move is not caught, by
@@ -1164,7 +1183,7 @@ class TrayReader:
                 # Saved as failed, so one bad photo is not tried again forever. Never over a saved
                 # reading: a fault after a good save must not wipe it (#487).
                 database.record_tray_read_failure(
-                    _capture_id(path), read_at=datetime.now(UTC).isoformat(), status="read failed"
+                    _capture_id(path), read_at=datetime.now(UTC).isoformat(), status="read failed", expected_path=path
                 )
             except Exception:
                 logger.exception("Could not record the failed reading of %s", path)
@@ -1334,7 +1353,10 @@ def start_reprocess(experiment_id: int) -> dict:
             raise ReprocessRunning("a Reprocess is still running")
         if database.running_reprocess_run() is not None:  # an orphan that could not be marked ended
             raise ReprocessRunning("an earlier Reprocess could not be marked ended while rig.db was locked: try again")
-        run_id = database.create_reprocess_run(experiment_id, total=len(paths), started_at=datetime.now(UTC).isoformat())
+        try:
+            run_id = database.create_reprocess_run(experiment_id, total=len(paths), started_at=datetime.now(UTC).isoformat())
+        except database.ExperimentError as exc:
+            raise ReprocessRunning(str(exc)) from exc
         stop = threading.Event()
         thread = threading.Thread(target=_run_reprocess, args=(run_id, paths, stop), name="reprocess", daemon=True)
         _live = {"run_id": run_id, "experiment_id": experiment_id, "thread": thread, "stop": stop}

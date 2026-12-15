@@ -25,13 +25,16 @@
       {% call ui.field("f-tray-height", "Other tray height") %}{{ ui.field_button("f-tray-height", "Other tray height", "", "mm", "number", 0, 500, 1) }}{% endcall %}
     </div>
     {{ ui.stepper("f-interval", "Photo every", 0, "min", 0, 6, tight=true) }}
-    <p class="experiment-hint">0 means no scheduled photos. Can be changed while running.</p>
+    <div id="custom-interval" hidden>
+      {% call ui.field("f-custom-interval", "Photo every") %}{{ ui.field_button("f-custom-interval", "Photo every", kind="choice") }}{% endcall %}
+    </div>
+    <p class="experiment-hint" id="interval-hint">0 means no scheduled photos. Can be changed while running.</p>
     {% call ui.field("f-notes", "Notes") %}{{ ui.field_button("f-notes", "Notes", kind="text", max_length=1000) }}{% endcall %}
     <div class="experiment-form-buttons">
       <button type="submit" id="f-submit">Set up</button>
       <button type="button" id="f-cancel" class="secondary" hidden>Cancel</button>
     </div>
-    <div class="experiment-message" id="form-message"></div>
+    <div class="experiment-message" id="form-message" role="status"></div>
   </form>
   </section>
 
@@ -75,6 +78,10 @@
     const listMessage = document.getElementById("list-message");
     const trayChoice = document.getElementById("f-tray-choice");
     const trayOther = document.getElementById("f-tray-other");
+    const intervalStepper = document.getElementById("f-interval");
+    const customInterval = document.getElementById("custom-interval");
+    const customChoice = document.getElementById("f-custom-interval");
+    const intervalHint = document.getElementById("interval-hint");
     // [value, label, detail] rows, as the tray height choice field lists them.
     const trayOptions = JSON.parse(trayChoice.dataset.options);
     const knownTrays = trayOptions.map(([v]) => v).filter((v) => v !== "none" && v !== "other");
@@ -200,17 +207,21 @@
       return `Too long in one location after ${Number.isInteger(days) ? days : days.toFixed(1)} days.`;
     }
 
+    function duration(seconds) {
+      if (seconds % 60 !== 0) return `${seconds} seconds`;
+      return seconds === 60 ? "1 minute" : `${seconds / 60} minutes`;
+    }
+
     function intervalText(e) {
       if (!e.interval_s) return "No scheduled photos.";
-      const minutes = e.interval_s / 60;
-      return minutes === 1 ? "Scheduled photos every minute." : `Scheduled photos every ${minutes} minutes.`;
+      return e.interval_s === 60 ? "Scheduled photos every minute." : `Scheduled photos every ${duration(e.interval_s)}.`;
     }
 
     function scheduleText(schedule) {
       if (!schedule) return "No scheduled photos: only the Capture button takes photos.";
-      const minutes = schedule.interval_s / 60;
-      const every = minutes === 1 ? "every minute" : `every ${minutes} minutes`;
-      return `<strong>Scheduled photos:</strong> one ${every}. Next at ${utc(schedule.next_photo_at)}. `
+      const every = schedule.interval_s === 60 ? "every minute" : `every ${duration(schedule.interval_s)}`;
+      const next = schedule.next_photo_at.replace("T", " ").slice(0, 19);
+      return `<strong>Scheduled photos:</strong> one ${every}. Next at ${next} UTC. `
         + `Taken ${schedule.photos_taken}, missed ${schedule.photos_missed}.`;
     }
 
@@ -236,11 +247,16 @@
       rows.innerHTML = experiments.length
         ? experiments.map((e) => `
           <tr>
-            <td>${esc(displayName(e))}${e.notes ? `<div class="experiment-notes">${esc(e.notes)}</div>` : ""}</td>
-            <td>${esc(e.researcher)}</td>
-            <td>${esc(stateText(e))}${e.state === "purged" ? "" : `<div class="experiment-export">${intervalText(e)} ${dwellLimitText(e)}</div>`}${exportText(e)}${reprocessText(e)}</td>
-            <td>${e.folder ? `<code>${esc(e.folder)}</code>` : ""}</td>
-            <td class="experiment-actions">${actions(e)}</td>
+            <td><span id="experiment-name-${e.id}">${esc(displayName(e))}</span>${e.notes ? `<div class="experiment-notes">${esc(e.notes)}</div>` : ""}</td>
+            <td data-label="Researcher">${esc(e.researcher)}</td>
+            <td data-label="State">${esc(stateText(e))}${e.state === "purged" ? "" : `<div class="experiment-export">${intervalText(e)} ${dwellLimitText(e)}</div>`}${exportText(e)}${reprocessText(e)}</td>
+            <td data-label="Folder">${e.folder ? `<code>${esc(e.folder)}</code>` : ""}</td>
+            <td class="experiment-actions">
+              <div role="group" aria-labelledby="experiment-name-${e.id}">
+                <div class="experiment-action-name" aria-hidden="true">Actions for <strong>${esc(displayName(e))}</strong></div>
+                ${actions(e)}
+              </div>
+            </td>
           </tr>`).join("")
         : `<tr><td colspan="5">No experiments yet.</td></tr>`;
     }
@@ -342,7 +358,7 @@
       ui.showField(fields.researcher, e.researcher ?? "");
       showTray(e.tray_height_mm);
       ui.showField(fields.notes, e.notes ?? "");
-      showInterval(e.interval_s);
+      showInterval(e.interval_s, e.state);
       // Readings depend on the tray height, so it is fixed at the first start. A purged
       // experiment keeps only its notes editable.
       fields.tray_height_mm.disabled = e.state !== "set up";
@@ -352,7 +368,7 @@
       formTitle.textContent = `Edit: ${displayName(e)}`;
       submit.textContent = "Save changes";
       cancel.hidden = false;
-      formMessage.textContent = fields.tray_height_mm.disabled
+      formMessage.textContent = e.state === "purged" ? "Only notes can be changed after purge." : fields.tray_height_mm.disabled
         ? "Tray height cannot be changed after the experiment has started." : "";
       showForm(true);
       form.scrollIntoView({ behavior: "smooth" });
@@ -360,17 +376,20 @@
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const minutes = Number(fields.interval.dataset.value) || 0;
-      const body = { notes: text(fields.notes), interval_s: minutes > 0 ? minutes * 60 : null };
-      if (!fields.name.disabled) body.name = text(fields.name);
-      if (!fields.researcher.disabled) body.researcher = text(fields.researcher);
-      if (!fields.tray_height_mm.disabled) {
-        body.tray_height_mm = trayHeight();
+      const body = { notes: text(fields.notes) };
+      if (editing?.state !== "purged") {
+        body.name = text(fields.name);
+        body.researcher = text(fields.researcher);
+        body.interval_s = (customInterval.hidden ? Number(text(fields.interval)) * 60 : Number(text(customChoice))) || null;
+        if (!fields.tray_height_mm.disabled) body.tray_height_mm = trayHeight();
       }
       submit.disabled = true;
       try {
         if (editing) {
-          await call("PATCH", `/api/experiments/${editing.id}`, body);
+          for (const key of Object.keys(body)) {
+            if ((body[key] ?? "") === (editing[key] ?? "")) delete body[key];
+          }
+          await patchExperiment(editing, body);
           formMessage.textContent = "Saved.";
         } else {
           await call("POST", "/api/experiments", body);
@@ -398,23 +417,44 @@
     const openAsk = ask.open;
     const whenReady = (fn) => (window.ui ? fn() : document.addEventListener("DOMContentLoaded", fn));
     whenReady(() => {
-      ui.bindStepper(document.getElementById("f-interval"));
+      ui.bindStepper(intervalStepper);
+      ui.bindField(customChoice);
       ui.bindStepper(document.getElementById("dwell-limit"));
       textFields.forEach((el) => ui.bindField(el));
       ui.bindField(trayChoice, (value) => { trayOther.hidden = value !== "other"; });
       ui.bindField(fields.tray_height_mm);
     });
 
-    function showInterval(seconds) {
-      const minutes = seconds ? Math.round(seconds / 60) : 0;
-      whenReady(() => ui.showField(fields.interval, String(minutes)));
+    function patchExperiment(experiment, changes) {
+      if (!experiment.edit_token) throw new Error("Reload this page before editing.");
+      return call("PATCH", `/api/experiments/${experiment.id}`, { ...changes, edit_token: experiment.edit_token });
+    }
+
+    function showInterval(seconds, state) {
+      // The API also supports fractional minutes and longer intervals. Offer the exact
+      // saved value alongside the normal choices, never a rounded or clamped substitute.
+      const minutes = (seconds || 0) / 60;
+      const max = Number(fields.interval.dataset.max);
+      const custom = !Number.isInteger(minutes) || minutes > max;
+      intervalStepper.hidden = state === "purged" || custom;
+      customInterval.hidden = state === "purged" || !custom;
+      intervalHint.hidden = state === "purged";
+      intervalHint.textContent = (custom ? "Keep the current interval or select a replacement." : "0 means no scheduled photos.")
+        + (state === "running" ? " Changing the interval starts a new schedule and resets the counts." : "");
+      if (!custom) return ui.showField(fields.interval, String(minutes));
+      customChoice.dataset.options = JSON.stringify([
+        [String(seconds), duration(seconds), "Current interval"],
+        ["0", "Manual only", ""],
+        ...Array.from({ length: max }, (_, i) => [String((i + 1) * 60), duration((i + 1) * 60), ""]),
+      ]);
+      ui.showField(customChoice, String(seconds), duration(seconds));
     }
 
     // The table locations panel (#332), made on the rig as HTML; opened under the list.
     const tableLocationsSection = document.getElementById("table-locations-section");
     const tableLocations = document.getElementById("table-locations");
     async function showTableLocations(e) {
-      tableLocationsShown = e.id;
+      tableLocationsShown = e;
       document.getElementById("table-locations-title").textContent = `Table locations: ${displayName(e)}`;
       document.getElementById("dwell-limit-row").hidden = e.state === "purged";
       ui.showField(document.getElementById("dwell-limit-value"), String(Math.max(1, Math.round(e.dwell_limit_h / 24))));
@@ -439,9 +479,9 @@
       const days = Number(document.getElementById("dwell-limit-value").dataset.value);
       dwellMessage.textContent = "";
       try {
-        await call("PATCH", `/api/experiments/${tableLocationsShown}`, { dwell_limit_h: days * 24 });
+        await patchExperiment(tableLocationsShown, { dwell_limit_h: days * 24 });
         await refresh();
-        await showTableLocations(experiments.find((x) => x.id === tableLocationsShown));
+        await showTableLocations(experiments.find((x) => x.id === tableLocationsShown.id));
         dwellMessage.textContent = "Saved.";
       } catch (err) {
         dwellMessage.textContent = `Not saved: ${err.message}`;
@@ -455,10 +495,10 @@
     // asks first, in the page's dialog, since it hides the warning too (Aaron, 2026-11-02); Show
     // does not ask. Cancel changes nothing.
     async function setTrayHidden(tray, hide) {
-      await call("POST", `/api/experiments/${tableLocationsShown}/trays/${tray}/${hide ? "hide" : "show"}`);
+      await call("POST", `/api/experiments/${tableLocationsShown.id}/trays/${tray}/${hide ? "hide" : "show"}`);
       await refresh();
       const y = window.scrollY;
-      await showTableLocations(experiments.find((x) => x.id === tableLocationsShown));
+      await showTableLocations(experiments.find((x) => x.id === tableLocationsShown.id));
       window.scrollTo(0, y);  // stay at the tray just hidden or shown
     }
 
@@ -496,8 +536,10 @@
       // First the rig adds a row for each photo that lacks one; the dialog then says how many
       // it could not add. Purge still goes ahead (Aaron, 2026-11-23).
       let missingLine = "";
+      let unrecordedSeen;
       try {
         const { photos_without_row: missing } = await call("POST", `/api/experiments/${e.id}/purge-check`);
+        unrecordedSeen = missing;
         if (missing > 0) {
           const [photos, it] = missing === 1 ? ["photo has", "it"] : ["photos have", "them"];
           missingLine = `<p><strong>${missing} ${photos} no record.</strong> `
@@ -505,8 +547,9 @@
             + `<a href="${RECOVERY_GUIDE}" target="_blank" rel="noopener">how to copy</a>.</p>`;
         }
       } catch (err) {
-        missingLine = "<p><strong>Photos without a record were not checked</strong> "
-          + `(${esc(err.message)}). Purge deletes any there are.</p>`;
+        purgeChecking = false;
+        listMessage.textContent = `Cannot check photos without a record. Try again. ${err.message}`;
+        return;
       }
       // The check may have added rows after the last export: read the experiment again, so the
       // lines below are about what is true now.
@@ -532,10 +575,11 @@
         }
       }
       const exportLine = e.complete_export
-        ? `<p>It has a complete export, made ${esc(utc(e.complete_export.finished_at))}: every photo part sent.</p>` + partsLine
-        : `<p><strong>It has no complete export.</strong> A complete export is one made after the `
-          + "experiment's last photo, with every photo part sent, so it holds every photo. Without one, "
-          + "some or all photos have not been sent and will be lost.</p>";
+        ? `<p>The rig sent every part of the export made ${esc(utc(e.complete_export.finished_at))}. `
+          + "Check the copies on your computer and read the README for any missing files.</p>" + partsLine
+        : `<p><strong>It has no complete export.</strong> ${esc(e.purge_blocked?.message || "")}</p>`
+          + "<p>Export with Data and Photos selected after the experiment stops and readings finish. "
+          + "Download and check every part. Purging now may lose photos or measurements.</p>";
       // The shared confirmation panel, not the page's dialog: its typed box opens the on-page
       // keyboard (the Windows one is unusable on the chamber screens), and Purge stays off until
       // the text matches and, with no complete export, the switch is on.
@@ -550,9 +594,11 @@
         onOk: async () => {
           try {
             await call("POST", `/api/experiments/${e.id}/purge`,
-              { confirm: e.purge_confirmation, override_no_export: !e.complete_export });
+              { confirm: e.purge_confirmation, override_no_export: !e.complete_export, unrecorded_seen: unrecordedSeen });
           } catch (err) {
-            listMessage.textContent = `Nothing was purged: ${err.message}`;
+            // A network interruption or a folder cleanup error can occur after
+            // the database commit. Do not promise that nothing was deleted.
+            listMessage.textContent = `Check the experiment before retrying Purge. ${err.message}`;
           }
           await refresh();
         },
@@ -619,6 +665,7 @@
       await refresh();
     }
 
-    refresh();
+    // A cached list can arrive before deferred ui.js. Dwell warnings need ui.chip.
+    document.addEventListener("DOMContentLoaded", refresh, {once: true});
   </script>
 {% endblock %}

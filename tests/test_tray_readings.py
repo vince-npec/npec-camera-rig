@@ -60,6 +60,7 @@ LAYOUT_2 = {
 @pytest.fixture(autouse=True)
 def isolated_photos_and_calibration(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("NPEC_RIG_PHOTOS_DIR", str(tmp_path / "rig"))
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
     monkeypatch.setenv("NPEC_RIG_CALIBRATION_DIR", str(tmp_path / "calibration"))
 
 
@@ -1062,6 +1063,25 @@ def test_a_2x2_trays_names_stay_marked_for_the_rest_of_the_experiment_whatever_o
     assert marked == [False, False, True, True]
 
 
+@pytest.mark.parametrize("spare", [
+    _a1_tag(5, 1850, 1812),  # duplicate ID outside the tray
+    _a1_tag(6, 1435, 1812),  # another ID sharing its outline
+])
+def test_an_ambiguous_first_photo_does_not_set_a_trays_reference_corner(monkeypatch, spare) -> None:
+    # The loose print in the first photo makes its ID or outline ambiguous (#302, #315).
+    # Only the second photo can establish A1 for #391, so warn on the third photo alone.
+    captures.start_experiment(captures.create_experiment()["id"])
+    nw = _a1_tag(5, 389.75, 418)
+    sw = _a1_tag(5, 389.75, 1812)
+    _cells_scene(monkeypatch, [nw, spare], [])
+    assert _readings_of(_photo(), 5)["not_counted"]
+
+    _cells_scene(monkeypatch, [sw], [])
+    assert tray_readings.TAG_OTHER_CORNER not in _readings_of(_photo(), 5)["warnings"]
+    _cells_scene(monkeypatch, [nw], [])
+    assert tray_readings.TAG_OTHER_CORNER in _readings_of(_photo(), 5)["warnings"]
+
+
 def test_a_4x5_tag_moved_to_an_adjacent_corner_warns_tag_on_other_side_of_tray_until_it_returns(monkeypatch) -> None:
     """#391: a tag moved to a different corner changes every cell name, with nothing in today's
     naming to say so. A1's centre (389.75, 1812), A5's (389.75, 936.0) and D5's (1435.25, 936.0),
@@ -1802,6 +1822,37 @@ def test_reprocess_grows_the_photo_again_when_a_saved_mask_cannot_be_read(monkey
     [tray] = tray_readings.read_photo(path, reuse_mask=True)["trays"]
     assert tray["grown_area_mm2"] == pytest.approx(1156, rel=0.01)  # 1%: JPEG blurs the edges
     assert tray["area_mm2"] is not None
+
+
+def test_reprocess_keeps_the_saved_reading_when_the_masks_have_different_sizes_and_the_photo_is_gone(monkeypatch) -> None:
+    # A perfectly readable PNG of another size used to overwrite the grown area with zero.
+    _soil_tray_scene(monkeypatch)
+    path = _photo()
+    tray_readings.read_photo(path)
+    captures.photo_file(path).unlink()
+    before = _saved(path)
+    segmentation.save_mask(path, np.zeros((40, 50), dtype=bool), segmentation.GROWN_MASK)
+
+    with pytest.raises(tray_readings.NotReprocessed, match="dimensions"):
+        tray_readings.read_photo(path, reuse_mask=True)
+
+    assert _saved(path) == before
+
+
+def test_reprocess_regrows_both_masks_when_they_match_each_other_but_not_the_photo(monkeypatch) -> None:
+    _soil_tray_scene(monkeypatch)
+    path = _photo()
+    tray_readings.read_photo(path)
+    for kind in ("", segmentation.GROWN_MASK):
+        segmentation.save_mask(path, np.zeros((40, 50), dtype=bool), kind)
+
+    [tray] = tray_readings.read_photo(path, reuse_mask=True)["trays"]
+
+    assert tray["area_mm2"] == pytest.approx(900, rel=0.02)
+    assert tray["grown_area_mm2"] == pytest.approx(1156, rel=0.01)
+    for kind in ("", segmentation.GROWN_MASK):
+        with Image.open(segmentation.mask_file(path, kind)) as image:
+            assert image.size == (2000, 2200)
 
 
 def test_reprocess_does_not_count_a_reading_saved_with_its_cells_not_worked_out(monkeypatch) -> None:

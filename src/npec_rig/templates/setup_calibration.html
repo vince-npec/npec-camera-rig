@@ -4,7 +4,22 @@
 {% set nav_active = "setup" %}
 {% block title_suffix %}: Calibration{% endblock %}
 
-{% block head_extra %}<script src="/static/validation-status.js"></script>{% endblock %}
+{% block head_extra %}
+<script src="/static/validation-status.js"></script>
+<style>
+  /* Six step labels do not fit between Back and Next on the smaller chamber displays.
+     The heading names the active step, and every button keeps its accessible name. */
+  .steps { --slop: 4px; }
+  .wizard-step .chip, .wizard-step .btn { white-space: normal; overflow-wrap: anywhere; }
+  @media (min-width: 701px) and (max-width: 1180px) {
+    .step-btn .lbl { display: none; }
+    .step-nav { padding-inline: 8px; }
+  }
+  @media (max-width: 760px) {
+    .work-head .btn-back .lbl, .work-head .help-btn .lbl { display: none; }
+  }
+</style>
+{% endblock %}
 
 {#- The wizard frame (mockup 7, #136): the head names the step and holds its About button; the steps bar under it stays put while the step scrolls. -#}
 {% block breadcrumb %}
@@ -228,16 +243,22 @@
     async function pollCalibrationReadiness() {
       if (isActiveStep(4)) {
         try {
-          const data = await (await fetch("/calibration/readiness")).json();
+          const response = await fetch("/calibration/readiness", { signal: AbortSignal.timeout(10000) });
+          if (!response.ok) throw new Error("Readiness unavailable");
+          const data = await response.json();
           readyFocus.innerHTML = data.focus_locked
             ? ui.chip("ok", "Focus locked")
             : ui.chip("fail", "Focus not locked");
           readyFocusJump.hidden = data.focus_locked;
           const allCorners = data.corner_tags_detected >= data.corner_tags_required;
-          readyCorners.innerHTML = ui.chip(allCorners ? "ok" : "fail",
-            `${data.corner_tags_detected} of ${data.corner_tags_required} corner tags seen`);
+          readyCorners.innerHTML = data.corner_problem
+            ? ui.chip("fail", data.corner_problem)
+            : ui.chip(allCorners ? "ok" : "fail",
+              `${data.corner_tags_detected} of ${data.corner_tags_required} corner tags seen`);
         } catch (e) {
-          // transient network hiccup -- try again next tick
+          readyFocus.innerHTML = ui.chip("warn", "Focus unknown");
+          readyFocusJump.hidden = true;
+          readyCorners.innerHTML = ui.chip("warn", "Cannot check corner tags");
         }
       }
       setTimeout(pollCalibrationReadiness, READINESS_POLL_MS);
@@ -272,8 +293,13 @@
     }
 
     async function refreshCurrentCalibration() {
-      const r = await fetch("/calibration/current");
-      renderCurrentCalibration(await r.json());
+      try {
+        const r = await fetch("/calibration/current");
+        if (!r.ok) throw new Error("Calibration unavailable");
+        renderCurrentCalibration(await r.json());
+      } catch {
+        calibrationCurrent.textContent = "Could not read the current calibration. Check the connection and reload.";
+      }
       window.refreshValidationStatus();
     }
 
@@ -350,6 +376,8 @@
     async function runCalibration(overrides = {}) {
       calibrateBtn.disabled = true;
       calibrateBtn.textContent = "Running calibration";
+      document.getElementById("report").hidden = true;
+      document.getElementById("report-empty").hidden = false;
       runStatus.innerHTML = ui.chip("info", "Taking a photo and finding tags. This can take a while.");
       try {
         const promote = promoteToggle.getAttribute("aria-checked") === "true";
@@ -358,7 +386,13 @@
         if (size) url += `&calibration_tag_size_mm=${encodeURIComponent(size)}`;
         if (overrides.focus) url += "&override_focus_gate=true";
         if (overrides.experiment) url += "&override_experiment_gate=true";
-        const data = await (await fetch(url, { method: "POST" })).json();
+        const response = await fetch(url, { method: "POST" });
+        const data = await response.json();
+        if (!response.ok) {
+          runStatus.innerHTML = ui.chip("fail", "Not saved") +
+            `<p>${ui.esc(data.detail || "Check the camera and storage.")}</p>`;
+          return;
+        }
         if (data.gate_failed) {
           // Too few corner tags is a hard stop with no way through: a calibration is made on a
           // clear table (Aaron, 2026-11-29, #572).
@@ -403,10 +437,12 @@
         // Step 2's focus status names the calibration's lens position; show the new one.
         focusControls.refreshFocusStatus();
       } catch (e) {
-        runStatus.innerHTML = ui.chip("fail", "Calibration request failed. Try again.");
+        runStatus.innerHTML = ui.chip("warn", "No confirmation") +
+          "<p>Check Calibration history before running again.</p>";
       } finally {
         calibrateBtn.disabled = false;
         calibrateBtn.textContent = "Run calibration";
+        if (runStatus.textContent) runStatus.scrollIntoView({block: "nearest"});
       }
     }
 

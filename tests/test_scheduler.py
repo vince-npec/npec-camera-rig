@@ -111,9 +111,8 @@ def isolated_folders(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
 
 @pytest.fixture(autouse=True)
 def no_scheduler_left_running():
-    """Wait for each test's scheduler thread to finish. Its app stop does not wait for it
-    (`stop(0)`), so one still inside a slow photo would carry on into the next test, read that
-    test's database and take its photos."""
+    """An extra backstop after the app's bounded shutdown wait. A scheduler left
+    inside a slow photo must not read the next test's database or take its photos."""
     yield
     for thread in threading.enumerate():
         if thread.name == "scheduler":
@@ -1007,3 +1006,325 @@ def test_after_a_restart_slots_whose_photos_were_saved_before_it_are_counted_tak
     assert first_four_slots() == [
         (False, scheduler.MISSED_DB_LOCKED), (True, None), (False, scheduler.MISSED_DB_LOCKED), (True, None),
     ]
+
+
+def test_switching_experiments_mid_photo_cannot_put_a_still_in_the_new_experiment() -> None:
+    camera = HeldBackend()
+    CameraManager.set_instance(CameraManager(camera))
+    first = captures.start_experiment(captures.create_experiment(interval_s=INTERVAL_S)["id"])
+    second = captures.create_experiment()
+    runner = scheduler.Scheduler()
+    runner.start()
+    try:
+        camera.wait_for_a_still_to_begin()
+        captures.start_experiment(second["id"], stop_running=True)
+        camera.let_the_still_finish()
+        _wait_for(lambda: database.schedule_progress(first["id"], first["schedule_since"])["last_slot"])
+    finally:
+        camera.let_everything_through()
+        runner.stop(timeout_s=5)
+    assert database.captures_for_experiment(second["id"]) == []
+    assert database.captures_for_experiment(first["id"]) == []
+    photo, = captures.list_recent_captures()
+    assert photo["path"].startswith("rig/") and photo["record"]["experiment_id"] is None
+    assert photo["experiment"] is None
+    reasons = database.schedule_progress(first["id"], first["schedule_since"])["missed_reasons"]
+    assert reasons["experiment stopped during the photo"] == 1
+
+
+def test_a_second_app_cannot_run_a_scheduler_on_the_same_database() -> None:
+    with TestClient(app):
+        with pytest.raises(RuntimeError, match="already running"):
+            with TestClient(app):
+                pytest.fail("another app started on the same database")
+        assert len(database.app_starts("")) == 1
+    # The lock must go away even though the file can remain on disk between starts.
+    with TestClient(app):
+        assert len(database.app_starts("")) == 2
+
+
+def test_app_shutdown_waits_for_an_in_flight_photo_to_be_saved() -> None:
+    camera = HeldBackend()
+    CameraManager.set_instance(CameraManager(camera))
+    try:
+        with TestClient(app) as client:
+            experiment, started = _start(client, INTERVAL_S)
+            camera.wait_for_a_still_to_begin()
+            release = threading.Timer(0.2, camera.let_everything_through)
+            release.start()
+        # This camera has no close method. Waiting only for a camera close loses the JPEG.
+        assert len(database.captures_for_experiment(experiment["id"])) >= 1
+        assert database.schedule_progress(experiment["id"], started["schedule_since"])["photos_taken"] >= 1
+    finally:
+        camera.let_everything_through()
+
+
+def test_a_damaged_scheduled_record_cannot_claim_a_manual_photo() -> None:
+    first = captures.start_experiment(captures.create_experiment(interval_s=120)["id"])
+    _, saved = captures.take_photo("capture")
+    original = captures.photo_file(saved["path"])
+    # The unlinked slot and both files fall inside a two-minute interval.
+    bad = original.with_name("120030_000001.jpg")
+    bad.write_bytes(original.read_bytes())
+    bad.with_suffix(".json").write_text("")
+    due_at = f"{saved['date']}T12:00:00+00:00"
+    manual = original.with_name("120010_000001.jpg")
+    manual.write_bytes(original.read_bytes())
+    record = json.loads(original.with_suffix(".json").read_text())
+    record["timestamp"] = f"{saved['date']}T12:00:10.000001+00:00"
+    manual.with_suffix(".json").write_text(json.dumps(record))
+    database.record_scheduled_photos(first["id"], OLD_SINCE, [(1, due_at, None, None)])
+    with TestClient(app):
+        _wait_for(lambda: not database.unlinked_slots(first["id"]))
+    progress = database.schedule_progress(first["id"], OLD_SINCE)
+    assert progress["missed_reasons"] == {scheduler.MISSED_RECORD_UNREADABLE: 1}
+    assert progress["photos_taken"] == 0
+
+
+def test_a_second_manual_capture_is_refused_while_the_first_frame_is_being_saved() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    frame_returned = threading.Event()
+    release = threading.Event()
+
+    class HeldMetadata(dict):
+        def get(self, name, default=None):
+            if name == "ReplayedFrom" and not frame_returned.is_set():
+                frame_returned.set()
+                assert release.wait(10.0)
+            return super().get(name, default)
+
+    class HeldAfterCameraCall(SyntheticBackend):
+        def capture_full_res(self):
+            frame, metadata = super().capture_full_res()
+            return frame, HeldMetadata(metadata)
+
+    CameraManager.set_instance(CameraManager(HeldAfterCameraCall()))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(TestClient(app).post, "/capture")
+        try:
+            assert frame_returned.wait(10.0)
+            second = TestClient(app).post("/capture")
+            assert second.status_code == 409
+            assert "photo" in second.json()["detail"]
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+    assert len(captures.list_recent_captures()) == 1
+    assert TestClient(app).post("/capture").status_code == 200
+
+
+def test_a_manual_capture_reports_an_unwritable_destination() -> None:
+    captures.photos_root().write_bytes(b"not a directory")
+    response = TestClient(app, raise_server_exceptions=False).post("/capture")
+    assert response.status_code == 503
+    assert "storage" in response.json()["detail"]
+
+
+def test_a_long_downtime_records_the_whole_gap_and_takes_only_one_photo() -> None:
+    # Thousands of missed slots take several database batches. The final slot
+    # (due 30 seconds ago) should have one real photo, never a catch-up burst.
+    elapsed_slots = 3501
+    since = (datetime.now(UTC) - timedelta(minutes=elapsed_slots, seconds=30)).isoformat()
+    experiment = database.create_experiment(uuid="downtime", created_at=since, interval_s=60)
+    database.start_experiment(experiment["id"], now=since, folder="downtime")
+    with TestClient(app):
+        _wait_for(lambda: database.schedule_progress(experiment["id"], since)["photos_taken"] > 0)
+    progress = database.schedule_progress(experiment["id"], since)
+    assert progress["last_slot"] == elapsed_slots
+    assert progress["missed_reasons"] == {scheduler.MISSED_APP_DOWN: elapsed_slots - 1}
+    assert progress["photos_taken"] == 1
+    assert len(database.captures_for_experiment(experiment["id"])) == 1
+
+
+def test_starting_a_live_scheduler_twice_is_refused() -> None:
+    runner = scheduler.Scheduler()
+    runner.start()
+    try:
+        with pytest.raises(RuntimeError, match="already running"):
+            runner.start()
+    finally:
+        runner.stop(timeout_s=5)
+    assert len(database.app_starts("")) == 1
+
+
+def test_a_slow_archive_scan_yields_to_the_next_exposure_and_resumes(monkeypatch) -> None:
+    """Advance the scheduler's clock by a whole interval during the first old batch.
+    The second image must precede the rest of the scan, with no reread of the first batch."""
+    old = captures.start_experiment(captures.create_experiment()["id"])
+    for _ in range(3):
+        captures.take_photo("capture")
+    captures.stop_experiment(old["id"])
+    order = []
+
+    class Clock(datetime):
+        instant = datetime.now(UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+
+    class Camera(SyntheticBackend):
+        def capture_full_res(self):
+            order.append("photo")
+            return super().capture_full_res()
+
+    lookup = database.known_capture_paths
+
+    def slow_archive(paths):
+        if old["folder"] in paths[0]:
+            order.append("scan")
+            if order.count("scan") == 1:
+                Clock.instant += timedelta(minutes=1)
+        return lookup(paths)
+
+    monkeypatch.setattr(captures, "_ADOPT_BATCH", 1)
+    monkeypatch.setattr(database, "known_capture_paths", slow_archive)
+    monkeypatch.setattr(scheduler, "datetime", Clock)
+    CameraManager.set_instance(CameraManager(Camera()))
+    since = (Clock.instant - timedelta(seconds=61)).isoformat()
+    experiment = database.create_experiment(uuid="current", created_at=since, interval_s=60)
+    database.start_experiment(experiment["id"], now=since, folder="current")
+    runner = scheduler.Scheduler()
+    for _ in range(5):
+        runner._tick()
+    assert order == ["photo", "scan", "photo", "scan", "scan"]
+    assert database.schedule_progress(experiment["id"], since)["photos_taken"] == 2
+
+
+def test_a_failed_startup_scan_is_retried_after_the_lock_clears(monkeypatch) -> None:
+    lookup = database.known_capture_paths
+    attempts = []
+
+    def interrupted(paths):
+        attempts.append(paths)
+        if len(attempts) == 1:
+            raise sqlite3.OperationalError("held by another writer")
+        return lookup(paths)
+
+    # A complete photo saved before the service could add its row.
+    original = captures.start_experiment(captures.create_experiment()["id"])
+    _, saved = captures.take_photo("capture")
+    captures.stop_experiment(original["id"])
+    with sqlite3.connect(db_path()) as conn:
+        conn.execute("DELETE FROM capture WHERE id = ?", (saved["capture_id"],))
+    monkeypatch.setattr(database, "known_capture_paths", interrupted)
+    runner = scheduler.Scheduler()
+    with pytest.raises(sqlite3.OperationalError):
+        runner._tick()
+    runner._tick()
+    assert database.captures_by_path([saved["path"]])[saved["path"]]["added_later"] == 1
+
+
+def test_a_failed_startup_releases_the_single_writer_lock(monkeypatch) -> None:
+    from npec_rig import exports
+
+    def fail():
+        raise OSError("injected restart failure")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(exports, "fail_unfinished_exports", fail)
+        with pytest.raises(OSError, match="injected restart failure"):
+            with TestClient(app):
+                pytest.fail("the start should have failed")
+    with TestClient(app):
+        assert len(database.app_starts("")) == 1
+
+
+@pytest.mark.parametrize("cut_after", [".json", ".jpg"])
+def test_restart_after_an_abrupt_exit_between_publication_and_indexing(cut_after) -> None:
+    """Kill a synthetic writer immediately after a real rename, before finally/atexit
+    can run. Recover the complete pair, or take the still due if only JSON survived."""
+    import os
+    import subprocess
+    import sys
+
+    since = (datetime.now(UTC) - timedelta(minutes=10, seconds=5)).isoformat()
+    experiment = database.create_experiment(uuid="interrupted", created_at=since, interval_s=600)
+    database.start_experiment(experiment["id"], now=since, folder="interrupted")
+    script = """
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from npec_rig import captures, database
+from npec_rig.camera import CameraManager, SyntheticBackend
+
+owner = database.running_experiment()
+since = owner["schedule_since"]
+due = (datetime.fromisoformat(since) + timedelta(seconds=owner["interval_s"])).isoformat()
+CameraManager.set_instance(CameraManager(SyntheticBackend(width=64, height=48)))
+rename = Path.replace
+
+def interrupted(self, target):
+    published = rename(self, target)
+    if published.suffix == sys.argv[1]:
+        os._exit(73)
+    return published
+
+Path.replace = interrupted
+captures.take_photo("capture", {"schedule": {"since": since, "slot": 1, "due_at": due}}, expected_owner=owner)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, cut_after], timeout=30,
+        env={**os.environ, "PYTHONPATH": str(Path(captures.__file__).resolve().parents[1])},
+    )
+    assert result.returncode == 73
+    assert database.captures_for_experiment(experiment["id"]) == []
+    partial = captures.list_recent_captures()
+    assert len(partial) == int(cut_after == ".jpg")
+    scheduler.Scheduler()._tick()
+    complete, = captures.list_recent_captures()
+    assert complete["record"]["added_later"] == int(cut_after == ".jpg")
+    assert complete["schedule"]["slot"] == 1
+    assert database.schedule_progress(experiment["id"], since)["photos_taken"] == 1
+
+
+@pytest.mark.parametrize("operation", ["folder", "record"])
+def test_restart_retries_an_inaccessible_slot_without_a_duplicate_photo(monkeypatch, operation) -> None:
+    start = datetime.now(UTC) - timedelta(minutes=10, seconds=5)
+    since = start.isoformat()
+    experiment = database.create_experiment(uuid="saved", created_at=since, interval_s=600)
+    database.start_experiment(experiment["id"], now=since, folder="saved")
+    schedule = {"since": since, "slot": 1, "due_at": (start + timedelta(minutes=10)).isoformat()}
+    # A process exit after the row but before recording its slot.
+    _, saved = captures.take_photo("capture", {"schedule": schedule})
+
+    def fail(*args, **kwargs):
+        raise PermissionError("cannot read the saved photo")
+
+    runner = scheduler.Scheduler()
+    with monkeypatch.context() as transient:
+        transient.setattr(captures, "scheduled_slots_on_disk" if operation == "folder" else "_photo_info", fail)
+        runner._tick()
+    runner._tick()
+    photo, = database.captures_for_experiment(experiment["id"])
+    assert photo["path"] == saved["path"]
+    assert database.schedule_progress(experiment["id"], since)["photos_taken"] == 1
+
+
+def test_a_persistently_inaccessible_archive_does_not_block_the_next_new_slot(monkeypatch) -> None:
+    class Clock(datetime):
+        instant = datetime.now(UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+
+    def fail(*args, **kwargs):
+        raise OSError("old archive is unavailable")
+
+    monkeypatch.setattr(captures, "scheduled_slots_on_disk", fail)
+    monkeypatch.setattr(scheduler, "datetime", Clock)
+    since = (Clock.instant - timedelta(seconds=61)).isoformat()
+    experiment = database.create_experiment(uuid="slots", created_at=since, interval_s=60)
+    database.start_experiment(experiment["id"], now=since, folder="slots")
+    runner = scheduler.Scheduler()
+    runner._tick()
+    assert database.captures_for_experiment(experiment["id"]) == []
+    Clock.instant += timedelta(minutes=1)
+    runner._tick()
+    photo, = captures.list_recent_captures()
+    assert photo["schedule"]["slot"] == 2
+    progress = database.schedule_progress(experiment["id"], since)
+    assert progress["missed_reasons"] == {scheduler.MISSED_RECOVERY_UNCERTAIN: 1}

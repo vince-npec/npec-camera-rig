@@ -12,9 +12,12 @@ decisions, not measurements (Aaron, 2026-10-30, issue #332).
 
 from __future__ import annotations
 
+import logging
+import sys
 import threading
+from collections import OrderedDict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import lru_cache
 
@@ -179,26 +182,39 @@ def _table_frame(calibration: str | None) -> TableFrame | None:
 # (#416). Only the photos read or read again since are worked out on each request; everything is
 # worked out again when a calibration its photos are read with changes. Requests run in threads:
 # the lock lets one update the readings while the others wait for it.
+@dataclass(slots=True)
+class _Photo:
+    """Keep the timestamp once per photo, shared by every tray on it."""
+
+    taken_at: str
+    when: datetime
+    locations: list[tuple[int, str]]
+
+
 @dataclass
 class _Readings:
     database: str
     calibrations: tuple
     finder: LocationFinder
     read_at: dict[int, str]  # when each photo was last read (the clock at the read, any result), by capture ID
-    by_photo: dict[int, list[tuple[int, str, datetime, str]]]  # (tray ID, taken at, as datetime, location)
-    everything: list[tuple[int, str, datetime, str]]  # all of by_photo, oldest photo first
+    by_photo: dict[int, _Photo]
+    everything: list[_Photo]  # all of by_photo, oldest photo first
     stays: dict[int, list[Stay]] | None = None  # `tray_stays` of everything, worked out when first asked
+    revision: int | None = None
+    unknown: set[int] = field(default_factory=set)  # a missing size must be tried again
 
 
-_readings_cache: dict[int, _Readings] = {}
+# Retain a running experiment and one other (such as an export), not the full history
+# of every experiment ever opened on this server.
+_readings_cache: OrderedDict[int, _Readings] = OrderedDict()
 _readings_lock = threading.Lock()
 
 
-def _calibrations_key(experiment_id: int) -> tuple:
+def _calibrations_key(stems: Iterable[str | None]) -> tuple:
     """Which calibration each of the experiment's calibrations is read with now, and that file's
     time: a rebuilt twin (`calibration_for_photos`) or a changed file changes it."""
     key = []
-    for stem in database.experiment_calibrations(experiment_id):
+    for stem in stems:
         if stem is None:
             key.append((None, None, None))
             continue
@@ -211,42 +227,82 @@ def _calibrations_key(experiment_id: int) -> tuple:
     return tuple(key)
 
 
-def _by_tray(everything: list[tuple[int, str, datetime, str]], until: str | None) -> dict[int, list[tuple[datetime, str]]]:
+def _by_tray(everything: list[_Photo], until: str | None) -> dict[int, list[tuple[datetime, str]]]:
     readings: dict[int, list[tuple[datetime, str]]] = {}
-    for tray_id, taken_at, when, location in everything:
-        if until is None or taken_at <= until:
-            readings.setdefault(tray_id, []).append((when, location))
+    for photo in everything:
+        if until is not None and photo.taken_at > until:
+            break
+        for tray_id, location in photo.locations:
+            readings.setdefault(tray_id, []).append((photo.when, location))
     return readings
 
 
 def _current_readings(experiment_id: int) -> _Readings:
     """The experiment's cached readings brought up to date (`_readings_lock` held)."""
-    where, calibrations = str(database.db_path()), _calibrations_key(experiment_id)
-    read_at = database.experiment_tray_reads(experiment_id)
+    where = str(database.db_path())
+    revision, last_id = database.reading_revision()
     cached = _readings_cache.get(experiment_id)
+    if cached and cached.database == where and cached.revision == revision and not cached.unknown:
+        # A dashboard poll between reads need only recheck the calibration files. A new
+        # photo with no reading yet cannot change a tray's stay. As for first_warnings,
+        # the application owns writes and must be restarted after offline DB edits.
+        if cached.calibrations == _calibrations_key(c[0] for c in cached.calibrations):
+            _readings_cache.move_to_end(experiment_id)
+            return cached
+    calibrations = _calibrations_key(database.experiment_calibrations(experiment_id))
+    read_at = database.experiment_tray_reads(experiment_id)
     if cached is None or cached.database != where or cached.calibrations != calibrations:
         cached = _Readings(where, calibrations, LocationFinder(), {}, {}, [])
-    changed = {capture_id for capture_id, at in read_at.items() if cached.read_at.get(capture_id) != at}
+    changed = [capture_id for capture_id, at in read_at.items() if cached.read_at.get(capture_id) != at]
     gone = cached.read_at.keys() - read_at.keys()
-    if not changed and not gone:
-        return cached
-    dropped = [cached.by_photo.pop(capture_id, None) for capture_id in changed | gone]
-    dirty = any(dropped)
+    # A clock reset can give a replacement the same read_at. If several writes cannot
+    # be accounted for individually, read all positions again.
+    if cached.revision is not None and revision - cached.revision > len(changed) + len(gone):
+        if revision - cached.revision > 1:
+            changed = list(read_at)
+        elif last_id in read_at:
+            changed.append(last_id)
+    if cached.unknown:
+        # A retry is separate from changes to the database. Including it in the
+        # revision count above could mask an unrelated same-time replacement.
+        retry = cached.unknown.union(changed)
+        changed = [key for key in read_at if key in retry]
     unknown = set()  # photos with a tray whose location cannot be known yet: tried again next time
-    positions = database.experiment_tray_positions(experiment_id, None if not cached.read_at else changed)
-    for p in positions:
-        location = cached.finder.location(p["path"], p["calibration"], p["centre_px"])
-        if location is None:
-            unknown.add(p["capture_id"])
-            continue
-        cached.by_photo.setdefault(p["capture_id"], []).append(
-            (p["tray_id"], p["taken_at"], datetime.fromisoformat(p["taken_at"]), location))
-        dirty = True
-    cached.read_at = {capture_id: at for capture_id, at in read_at.items() if capture_id not in unknown}
+    # Do not keep all the raw positions on a cold load (hundreds of thousands of rows).
+    # The batches follow photo time, including photos adopted out of order. Close each
+    # database connection before opening an image. Apply only after every batch succeeds.
+    updates: dict[int, _Photo] = {}
+    for i in range(0, len(changed), 500):
+        for p in database.experiment_tray_positions(experiment_id, changed[i:i + 500]):
+            key = p["capture_id"]
+            if key in unknown:
+                continue
+            try:
+                location = cached.finder.location(p["path"], p["calibration"], p["centre_px"])
+            except OSError as exc:
+                logging.getLogger(__name__).warning("Could not read the size of %s: %s", p["path"], exc)
+                location = None
+            if location is None:
+                unknown.add(key)
+                continue
+            if key not in updates:
+                updates[key] = _Photo(p["taken_at"], datetime.fromisoformat(p["taken_at"]), [])
+            updates[key].locations.append((p["tray_id"], sys.intern(location)))
+    dirty = bool(updates)
+    for key in gone.union(changed):
+        if cached.by_photo.pop(key, None) is not None:
+            dirty = True
+    cached.by_photo.update(updates)
+    cached.read_at = read_at
+    cached.revision = revision
+    cached.unknown = unknown
     if dirty:
         cached.stays = None
-        cached.everything = [r for photo in sorted(cached.by_photo.values(), key=lambda rs: rs[0][1]) for r in photo]
+        cached.everything = sorted(cached.by_photo.values(), key=lambda photo: photo.taken_at)
     _readings_cache[experiment_id] = cached
+    _readings_cache.move_to_end(experiment_id)
+    while len(_readings_cache) > 2:
+        _readings_cache.popitem(last=False)
     return cached
 
 
@@ -255,7 +311,7 @@ def tray_stays(experiment_id: int, until: str | None = None) -> dict[int, list[S
     with None), oldest first, by tray ID: for the diagrams on the Experiments page."""
     with _readings_lock:
         cached = _current_readings(experiment_id)
-        if until is not None and cached.everything and until < cached.everything[-1][1]:
+        if until is not None and cached.everything and until < cached.everything[-1].taken_at:
             everything = cached.everything
         else:
             # Up to now, as the page asks every 15 s: worked out once per photo read (#416).

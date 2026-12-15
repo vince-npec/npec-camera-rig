@@ -1,53 +1,71 @@
 {% extends "base.html" %}
+{% import "_ui.html" as ui %}
 {% set nav_active = "setup" %}
 {% block title_suffix %}: Health check{% endblock %}
 
+{% block head_extra %}
+<style>
+  @media (max-width: 700px) {
+    .tripwire-actions > .btn { flex: 1 1 210px; white-space: normal; }
+  }
+</style>
+{% endblock %}
+
 {% block breadcrumb %}
-  <p class="breadcrumb">
-    <a href="/setup">Setup</a> / Health check
-  </p>
+  <a class="btn btn-back hit" href="/setup" aria-label="Back to Setup">{{ ui.icon("back") }}<span class="lbl">Setup</span></a>
+  <h1>Health check</h1>
 {% endblock %}
 
 {% block content %}
-  <h2>Health check</h2>
-  <p style="margin: 0 0 1rem; color: #aaa; font-size: 0.85rem;">
-    On-demand checks, outside the linear Calibration wizard, for whenever you want to check on
-    the rig without redoing setup from the start.
-  </p>
-
-  <h3 style="margin: 1rem 0 0.25rem;">Tripwire check</h3>
-  <p style="margin: 0 0 0.5rem; color: #aaa; font-size: 0.85rem;">
-    Compares the four corner tags right now against the baseline saved by the last calibration
-    that had "Set as current baseline" checked. This is the roll/knock acceptance test. Needs a saved
-    calibration first (<a href="/setup/calibration">Calibration</a>); running this immediately
-    after that calibration is expected to read no change.
-  </p>
-  <div class="lock-row">
-    <button id="tripwire-btn">Check tripwire now</button>
-  </div>
-  <div id="tripwire-result" style="margin-top: 0.75rem; font-size: 0.85rem;"></div>
-
+  <section class="stack" aria-labelledby="tripwire-title">
+    <h2 id="tripwire-title">Tripwire check</h2>
+    <p class="lead">Check whether the camera or corner tags have moved since calibration.
+      Keep all four corner tags visible. The rig takes one photo and compares it with the current baseline.</p>
+    <div class="row tripwire-actions">
+      {{ ui.button("Check tripwire now", "primary", id="tripwire-btn") }}
+      {{ ui.link_button("Calibration", "/setup/calibration") }}
+    </div>
+    <div id="tripwire-result" role="status" aria-atomic="true"></div>
+    {% call ui.help("How to read the result") %}
+      <p><strong>OK</strong> means this check detected no significant drift. It does not validate plant measurements.</p>
+      <p><strong>DRIFT or FAIL</strong> means the rig needs attention. Check for covered tags and repeat the check.
+        If the warning persists, ask the rig operator to inspect the camera mount and calibration.</p>
+      <p>The check needs a saved calibration baseline. Replacing it during an experiment can change the area series.</p>
+    {% endcall %}
+  </section>
   <script>
     const tripwireBtn = document.getElementById("tripwire-btn");
     const tripwireResult = document.getElementById("tripwire-result");
 
     tripwireBtn.addEventListener("click", async () => {
       tripwireBtn.disabled = true;
-      tripwireBtn.textContent = "Checking...";
+      tripwireBtn.textContent = "Checking…";
+      tripwireResult.textContent = "Taking a photo and checking corner tags.";
       try {
-        const r = await fetch("/calibration/tripwire/check", { method: "POST" });
-        const data = await r.json();
-        if (r.status === 409) {
-          tripwireResult.textContent = data.detail;
+        const response = await fetch("/calibration/tripwire/check", { method: "POST" });
+        const data = await response.json();
+        if (!response.ok) {
+          tripwireResult.textContent = data.detail || "Check failed. Check the camera and storage.";
           return;
         }
-        const roll = data.roll_deg === null ? "" : ` (roll ${data.roll_deg.toFixed(2)} deg)`;
-        const flags = data.photo_flags.length ? `<br>Photo flagged: ${data.photo_flags.join("; ")}` : "";
-        tripwireResult.innerHTML =
-          `<strong>${data.verdict}</strong>: ${data.messages.join("; ")}${roll}${flags}`;
+        const kind = { OK: "ok", DRIFT: "warn", FAIL: "fail" }[data.verdict];
+        if (!kind) throw new Error("Missing check result");
+        const roll = data.roll_deg == null ? "" : ` (roll ${data.roll_deg.toFixed(2)}°)`;
+        const details = document.createElement("p");
+        details.textContent = data.messages.join(". ") + roll;
+        tripwireResult.innerHTML = ui.chip(kind, data.verdict);
+        tripwireResult.append(details);
+        if (data.photo_flags.length) {
+          const flags = document.createElement("p");
+          flags.textContent = "Photo flagged. " + data.photo_flags.join(". ");
+          tripwireResult.append(flags);
+        }
+      } catch {
+        tripwireResult.textContent = "No result from the rig. Check the connection and try again.";
       } finally {
         tripwireBtn.disabled = false;
         tripwireBtn.textContent = "Check tripwire now";
+        tripwireResult.scrollIntoView({block: "nearest"});
       }
     });
   </script>

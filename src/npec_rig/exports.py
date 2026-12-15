@@ -35,7 +35,9 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import re
+import sqlite3
 import tempfile
 import textwrap
 import threading
@@ -44,6 +46,7 @@ import unicodedata
 import zipfile
 from collections.abc import Iterator
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -86,6 +89,7 @@ def start_export(experiment_id: int, *, data: bool = True, photos: bool = True) 
     export is built at a time on the rig: Export again while this experiment's is built returns
     that one. Refused, raising ExperimentError, while a time lapse video is being made: one job
     that reads every photo at a time (#503). Returns the export with its parts."""
+    retry_failed_export()
     if timelapse.being_made() is not None:
         raise database.ExperimentError("A time lapse video is being made. Export when it is done.")
     # Photos saved while rig.db was locked get their rows first, or the export would leave them
@@ -100,9 +104,13 @@ def start_export(experiment_id: int, *, data: bool = True, photos: bool = True) 
         raise
     stop = threading.Event()
     thread = threading.Thread(target=_build, args=(export["id"], stop), name=f"export-{export['id']}", daemon=True)
-    with _progress_lock:
-        _builds[export["id"]] = (thread, stop)
-    thread.start()
+    try:
+        with _progress_lock:
+            # Stop cannot join a worker before it has started.
+            thread.start()
+            _builds[export["id"]] = (thread, stop)
+    except RuntimeError as exc:
+        _failed(export["id"], f"the export worker could not start: {exc}")
     return export_with_parts(export["id"])
 
 
@@ -116,60 +124,111 @@ _builds: dict[int, tuple[threading.Thread, threading.Event]] = {}
 _BUILDING = ".building"
 
 
+# The rig permits one unfinished export at a time. If both the worker write and
+# the status write fail, keep just that status for the next poll. No stale ID can
+# finish another job, including a worker still starting. Restart cleanup covers a
+# process exit before this retry.
+_pending_failure: dict[Path, tuple[int, str, str]] = {}
+
+
+def _failed(export_id: int, error: str) -> None:
+    when = _now()
+    try:
+        database.fail_export(export_id, now=when, error=error)
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("Could not save export %s failure, will retry", export_id)
+        with _progress_lock:
+            _pending_failure[database.db_path()] = (export_id, when, error)
+
+
+def retry_failed_export() -> None:
+    path = database.db_path()
+    with _progress_lock:
+        pending = _pending_failure.get(path)
+    if pending is None:
+        return
+    export_id, when, error = pending
+    try:
+        database.fail_export(export_id, now=when, error=error, wait=False)
+    except sqlite3.Error:
+        return
+    with _progress_lock:
+        if _pending_failure.get(path) == pending:
+            del _pending_failure[path]
+
+
+def _cleanup(path: Path) -> None:
+    """Best-effort removal of a superseded or unpublished ZIP, never a photo."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logging.getLogger(__name__).exception("Could not remove export file %s", path)
+
+
 def _build(export_id: int, stop: threading.Event) -> None:
     """Build the export's part 0 into the experiment's exports folder, under a name ending
     .building until it is whole, then mark the export ready and delete the experiment's older data
-    files: one a experiment is kept (#437). Stopped or failed, no part-built file is left.
+    files: one per experiment is kept (#437). An unpublished file is never offered.
 
     The experiment's photo rows are read once, here, at the start (#482): the same list is used
     for captures.csv, the readings and the photo parts, so a photo whose row appears only later
     (adopted, #439, or saved while this was already building) never retroactively joins what was
     already fixed."""
-    export = database.get_export(export_id)
-    experiment = database.get_experiment(export["experiment_id"])
-    folder = experiments_root() / experiment["folder"] / "exports"
-    top = _top(export)
-    final = folder / f"{top}_part00.zip"
-    building = final.with_name(final.name + _BUILDING)
+    building = None
     try:
+        export = database.get_export(export_id)
+        experiment = database.get_experiment(export["experiment_id"])
+        folder = experiments_root() / experiment["folder"] / "exports"
+        top = _top(export)
+        final = folder / f"{top}_part00.zip"
+        building = final.with_name(final.name + _BUILDING)
+        # A newer build may start the instant ready_export commits. Remove only
+        # older part 00s recorded for this experiment, never an unrelated backup.
+        recorded = {row["file"] for row in database.exports_for(experiment["id"]) if row["id"] < export_id}
+        previous = [p for p in folder.glob("*_part00.zip")
+                    if f"experiments/{p.relative_to(experiments_root())}" in recorded]
         captures = database.captures_for_experiment(experiment["id"], until=export["started_at"])
         # Worked out before the README is written (#482), so a photo file missing on the rig can
         # be named in it: the same list is only saved to export_part_file once the zip is whole.
         # Inside the try (#482 review): an error here must still fail the export, not leave it
         # stuck "being prepared" forever and blocking every later export of the experiment.
-        photo_parts_list = _build_parts(captures, experiment["folder"]) if export["photos"] else []
+        photo_parts_list = _build_parts(captures, experiment["folder"], stop) if export["photos"] else []
         folder.mkdir(parents=True, exist_ok=True)
         with building.open("wb") as out:
             for chunk in _part_zero(export, top, stop, captures, photo_parts_list):
+                if stop.is_set():
+                    raise _Stopped
                 out.write(chunk)
         if export["photos"]:
             database.save_export_part_files(export_id, photo_parts_list)
             photo_parts = len(photo_parts_list)
         else:
             photo_parts = 0
+        if stop.is_set():
+            raise _Stopped
         building.replace(final)
         file = f"experiments/{final.relative_to(experiments_root())}"
         if database.ready_export(export_id, now=_now(), photo_parts=photo_parts, file=file, bytes=final.stat().st_size):
-            for older in folder.glob("*_part00.zip"):
+            for older in previous:
                 if older != final:
-                    older.unlink(missing_ok=True)
+                    _cleanup(older)
         else:
-            final.unlink(missing_ok=True)
+            _cleanup(final)
     except _Stopped:
-        building.unlink(missing_ok=True)
-        database.fail_export(export_id, now=_now(), error="it was stopped")
+        _failed(export_id, "it was stopped")
     except Exception as exc:
-        building.unlink(missing_ok=True)
-        database.fail_export(export_id, now=_now(), error=f"the data file could not be made: {exc}")
-        raise
+        logging.getLogger(__name__).exception("Could not build export %s", export_id)
+        _failed(export_id, f"the data file could not be made: {exc}")
     finally:
         with _progress_lock:
             _builds.pop(export_id, None)
+        if building is not None:
+            _cleanup(building)
 
 
 def stop_export(export_id: int) -> dict:
-    """Stop building the export's data file: it ends within one photo, is marked stopped and its
-    part-built file deleted. An export not being built is left as it is."""
+    """Request a stop. The builder checks between photos, zip chunks and before publication.
+    A stopped export is marked stopped and its part-built file deleted."""
     with _progress_lock:
         build = _builds.get(export_id)
     if build is not None:
@@ -185,38 +244,55 @@ def fail_unfinished_exports() -> int:
     failed = database.fail_unfinished_exports(now=_now())
     # Only in tests is a build still running here; it ends without changing the export.
     with _progress_lock:
+        _pending_failure.pop(database.db_path(), None)
         builds = list(_builds.values())
     for thread, stop in builds:
         stop.set()
         thread.join(timeout=60)
-    for leftover in experiments_root().glob(f"*/exports/*{_BUILDING}"):
-        leftover.unlink(missing_ok=True)
+    try:
+        for leftover in experiments_root().glob(f"*/exports/*{_BUILDING}"):
+            _cleanup(leftover)
+    except OSError:
+        logging.getLogger(__name__).exception("Could not check for interrupted export files")
     return failed
 
 
 def export_with_parts(export_id: int) -> dict:
     """The export row and its parts: n, photos, and bytes (the exact size of a photo part's zip;
     for part 0, the expected size of the data), and whether each was sent in full."""
+    retry_failed_export()
     export = database.get_export(export_id)
     sent = database.parts_sent(export_id)
     if export["file"]:
         made = export["bytes"]
+    elif export["error"]:
+        made = 0  # no file to download, and estimating could repeat the failed read
     else:
-        made = _expected_data_bytes(export) if export["data"] else 2_000
+        made = (_expected_data_bytes(database.db_path(), export_id, export["experiment_id"], export["started_at"])
+                if export["data"] else 2_000)
     parts = [{"n": 0, "photos": 0, "bytes": made}]
     # The photo parts are listed once the data file is built, from the stored list (#482): reading
     # it is a plain query, not every photo file's size read again each time the page asks (#437).
-    if export["photos"] and export["finished_at"]:
-        top = _top(export)
-        for i in range(1, (export["photo_parts"] or 0) + 1):
-            rows = _part_files(export, i)
-            present = [(row["name"], row["path"], row["bytes"]) for row in rows if row["bytes"] is not None]
-            parts.append({"n": i, "photos": len({row["capture_id"] for row in rows}),
-                          "bytes": _zip_length(top, i, present)})
+    if export["photos"] and export["finished_at"] and not export["removed_at"] and not export["error"]:
+        summary = _photo_part_sizes(database.db_path(), export_id, _top(export), export["photo_parts"] or 0)
+        parts.extend({"n": n, "photos": photos, "bytes": size} for n, (photos, size) in enumerate(summary, 1))
     for part in parts:
         part["sent"] = part["n"] in sent
     parts[0]["making"] = _making(export_id)
     return {**export, "parts": parts}
+
+
+@lru_cache(maxsize=8)
+def _photo_part_sizes(db_path: Path, export_id: int, top: str, parts: int) -> tuple[tuple[int, int], ...]:
+    """The part list is frozen on publication. Cache only counts and sizes, keyed by
+    database and export. Polls still read sent flags, downloads and Purge always verify
+    the manifest. Counting the zip headers reads no image bytes or filesystem metadata."""
+    summary = []
+    for i in range(1, parts + 1):
+        rows = database.export_part_files(export_id, i)
+        present = [(r["name"], Path(r["name"]), r["bytes"]) for r in rows if r["bytes"] is not None]
+        summary.append((len({r["capture_id"] for r in rows}), _zip_length(top, i, present)))
+    return tuple(summary)
 
 
 # Part 0 of each export being sent: its photos read so far, all its photos, and when it started
@@ -240,13 +316,20 @@ def _making(export_id: int) -> dict | None:
 
 def _top(export: dict) -> str:
     """The folder every part unzips into: the experiment's name and folder and the export's time."""
+    if export["file"] and export["file"].endswith("_part00.zip"):
+        # Once built, the folder is fixed even if the experiment is renamed.
+        return Path(export["file"]).name.removesuffix("_part00.zip")
     experiment = database.get_experiment(export["experiment_id"])
     slug = slugify(experiment["name"])
     stamp = datetime.fromisoformat(export["started_at"]).strftime("%Y%m%dT%H%M%S")
-    return f"{slug + '_' if slug else ''}{experiment['folder']}_export_{stamp}"
+    # Two exports can finish inside one second. Never overwrite an earlier part under
+    # its old download URL.
+    return f"{slug + '_' if slug else ''}{experiment['folder']}_export_{stamp}_{export['id']}"
 
 
-def _build_parts(captures: list[dict], experiment_folder: str) -> list[list[tuple[int, str, int | None]]]:
+def _build_parts(
+    captures: list[dict], experiment_folder: str, stop: threading.Event,
+) -> list[list[tuple[int, str, int | None]]]:
     """The export's fixed list of captures, oldest first, packed into parts of at most PART_BYTES
     of existing photo bytes each (a photo larger than that alone): for every file of every
     capture, (its capture id, its name in the zip, its size, or None when it is missing on the
@@ -256,18 +339,21 @@ def _build_parts(captures: list[dict], experiment_folder: str) -> list[list[tupl
     parts: list[list[tuple[int, str, int | None]]] = [[]]
     size = 0
     for row in captures:
+        if stop.is_set():
+            raise _Stopped
         rel = _stills_relative(row["path"], experiment_folder)
         pair = []
         pair_size = 0
         for suffix in (".jpg", ".json"):
             name = f"stills/{rel}{suffix}"
             source = folder / name
-            if source.exists():
+            try:
                 file_size = source.stat().st_size
+            except FileNotFoundError:
+                pair.append((row["id"], name, None))
+            else:
                 pair.append((row["id"], name, file_size))
                 pair_size += file_size
-            else:
-                pair.append((row["id"], name, None))
         if parts[-1] and size + pair_size > PART_BYTES:
             parts.append([])
             size = 0
@@ -417,6 +503,7 @@ BUSY = "busy"
 PART0_UNSENT = "part0_unsent"
 PHOTOS_ADDED = "photos_added"
 REPROCESSED = "reprocessed"
+PERIOD_CHANGED = "period_changed"
 
 
 def purge_busy(experiment_id: int) -> dict | None:
@@ -433,7 +520,7 @@ def purge_status(experiment_id: int) -> dict:
     """Whether the experiment's captures are all covered by parts verifiably sent from one export,
     so Purge can go ahead (#482): `export`, the export this was checked against (None: none
     exists), and `blocked`, None when Purge can go ahead, else a dict with a short `reason`
-    (`part0_unsent`, `photos_added`, `reprocessed`), a `count` where one applies (else None), and
+    (`part0_unsent`, `photos_added`, `period_changed`, `reprocessed`), a `count` where one applies (else None), and
     a plain `message`. When Purge can go ahead, `covered_capture_ids` too: the photos this check
     found covered, which the delete checks again inside its lock (#490)."""
     database.get_experiment(experiment_id)  # LookupError (404) for no such experiment
@@ -441,29 +528,40 @@ def purge_status(experiment_id: int) -> dict:
     if export is None or export["data"] != 1 or 0 not in database.parts_sent(export["id"]):
         return {"export": export, "blocked": {
             "reason": PART0_UNSENT, "count": None,
-            "message": "part 0 has not been sent in full, from an export with Data ticked",
+            "message": "Part 0 has not been sent in full from an export with Data ticked.",
         }}
-    if database.reprocessed_since(experiment_id, export["finished_at"]):
-        return {"export": export, "blocked": {
-            "reason": REPROCESSED, "count": None,
-            "message": "a Reprocess finished after this export was built: export again",
-        }}
-    all_ids = {row["id"] for row in database.captures_for_experiment(experiment_id)}
+    all_ids = database.capture_ids(experiment_id)
     coverage = database.export_sent_coverage(export["id"])
-    covered = set(coverage["sent_capture_ids"])
+    covered = coverage["sent_capture_ids"]
     experiment = database.get_experiment(experiment_id)
     folder = experiments_root() / experiment["folder"]
+    # A missing-at-build file is forgiven only while EVERY missing companion is still
+    # absent. A returned JPEG must not be deleted because its JSON is still gone (or vice
+    # versa). If the filesystem cannot confirm absence, leave the photo uncovered.
+    absent, uncertain = set(), set()
     for missing in coverage["missing_at_build"]:
-        if not (folder / missing["name"]).exists():
-            # Still missing: there is nothing on the rig this export failed to cover.
-            covered.add(missing["capture_id"])
+        try:
+            (folder / missing["name"]).stat()
+        except FileNotFoundError:
+            absent.add(missing["capture_id"])
+        except OSError:
+            uncertain.add(missing["capture_id"])
+        else:
+            uncertain.add(missing["capture_id"])
+    covered.update(absent - uncertain)
     uncovered = all_ids - covered
     if uncovered:
         count = len(uncovered)
         return {"export": export, "blocked": {
             "reason": PHOTOS_ADDED, "count": count,
-            "message": f"{count} photos were added after this export: export again",
+            "message": (f"{count} {'photo is' if count == 1 else 'photos are'} outside the parts sent in full. "
+                        "Download any remaining parts or export again."),
         }}
+    changed = database.export_change(experiment_id, export["started_at"])
+    if changed:
+        message = ("The experiment started or stopped after this export began. Export again."
+                   if changed == PERIOD_CHANGED else "The readings changed after this export began. Export again.")
+        return {"export": export, "blocked": {"reason": changed, "count": None, "message": message}}
     return {"export": export, "blocked": None, "covered_capture_ids": covered}
 
 
@@ -503,7 +601,6 @@ def _part_zero(
     in a temporary file on the card until they are in: a zip takes one file at a time. Not /tmp,
     which is held in memory on the rigs. While it is made, `export_with_parts` says how far it is."""
     experiment = database.get_experiment(export["experiment_id"])
-    folder = experiments_root() / experiment["folder"]
     until = export["started_at"]
     pipe = _Pipe()
     sums: list[str] = []
@@ -518,8 +615,23 @@ def _part_zero(
             names.add(name)
 
         if export["data"]:
-            whole("experiment.json", (folder / "experiment.json").read_bytes())
-            whole("captures.csv", _captures_csv(captures, experiment["folder"]))
+            # Use the same authoritative record as the README, even after an interrupted
+            # write to the experiment folder or a Stop caused by starting another run.
+            whole("experiment.json", json.dumps(experiment, indent=2).encode())
+            with zf.open(f"{top}/captures.csv", "w", force_zip64=True) as raw:
+                listing = _Hashed(raw)
+                columns = ["file"] + (list(captures[0]) if captures else ["id", "taken_at", "purpose"])
+                writer = csv.DictWriter(_Lines(listing), fieldnames=columns, lineterminator="\n")
+                writer.writeheader()
+                for row in captures:
+                    if stop.is_set():
+                        raise _Stopped
+                    relative = _stills_relative(row["path"], experiment["folder"])
+                    writer.writerow({"file": f"stills/{relative}.jpg", **row})
+                    if len(pipe.chunks) > 4:
+                        yield pipe.take()
+            sums.append(f"{listing.digest.hexdigest()}  captures.csv\n")
+            names.add("captures.csv")
             whole("time-in-table-location.csv", _time_in_table_location_csv(experiment["id"], until))
             yield pipe.take()
             experiments_root().mkdir(parents=True, exist_ok=True)
@@ -621,9 +733,12 @@ def _data_bytes(experiment_id: int, captures: list[dict]) -> int:
     )
 
 
-def _expected_data_bytes(export: dict) -> int:
-    captures = database.captures_for_experiment(export["experiment_id"], until=export["started_at"])
-    return _data_bytes(export["experiment_id"], captures)
+@lru_cache(maxsize=8)
+def _expected_data_bytes(db_path: Path, export_id: int, experiment_id: int, started_at: str) -> int:
+    """One approximate size per build, never repeated counts over millions of cells on
+    each progress poll. The finished file's measured length always takes precedence."""
+    captures = database.captures_for_experiment(experiment_id, until=started_at)
+    return _data_bytes(experiment_id, captures)
 
 
 def zip_path(export: dict) -> Path:
@@ -643,17 +758,6 @@ def slugify(text: str | None, limit: int = 40) -> str:
 def _stills_relative(path: str, folder: str) -> str:
     """`experiments/<folder>/stills/2026-10-09/123555_307074` -> `2026-10-09/123555_307074`."""
     return path.removeprefix(f"experiments/{folder}/stills/")
-
-
-def _captures_csv(captures: list[dict], folder: str) -> bytes:
-    """One line per photo, every `capture` column plus the photo's file in the zip."""
-    buffer = io.StringIO()
-    columns = ["file"] + (list(captures[0]) if captures else ["id", "taken_at", "purpose"])
-    writer = csv.DictWriter(buffer, fieldnames=columns, lineterminator="\n")
-    writer.writeheader()
-    for row in captures:
-        writer.writerow({"file": f"stills/{_stills_relative(row['path'], folder)}.jpg", **row})
-    return buffer.getvalue().encode()
 
 
 def _time_in_table_location_csv(experiment_id: int, until: str) -> bytes:

@@ -1,11 +1,11 @@
 """Trays found in a photo from their blue plastic and named by the tag inside them (#331).
 
 Found in the photo (`find_outlines`, metrology log 20 and 20.1): the blue finder of
-`experiments/round3-tray-outlines/methods_blue.py`, photo only, tags never used for where a tray
-is. Named (`name_trays`): a tray tag names the outline its centre lies inside, wherever it lies
-in the tray. A tray tag inside no outline is only seen: a tray is never placed from its tag for a
-reading, because that assumed the tag lay in cell A1 and put trays about 176 mm off for tags
-lying elsewhere (metrology log 21.1).
+`experiments/round3-tray-outlines/methods_blue.py`, photo only. Where a block of touching trays
+has fewer tags than outlines, only 4 x 5 tags can guide a re-cut (`recut_short_blocks`, #577).
+Named (`name_trays`): a tray tag names the outline its centre lies inside, wherever it lies
+in the tray. A tray tag inside no outline is only seen. Assuming every tag lay in cell A1 put
+trays about 176 mm off for tags lying elsewhere (metrology log 21.1).
 
 Placed from the tag (`place_trays`, #220): kept for the certainty map only
 (`certainty_map.py`), which places trays on a calibration's slot layout. Not for tray readings:
@@ -160,7 +160,7 @@ def tags_at_home(outlines: list[TrayOutline], tags: list[TagDetection]) -> dict[
 
     Accepted outlines may overlap a little (`MAX_OVERLAP`): a tag in the strip two share names
     only the one whose centre is nearer, never both (review of #334). Naming and the re-cut of a
-    block short of tags both use this, so a block cannot be warned without being re-cut (#577).
+    block short of tags both use this, so they agree on which blocks need attention (#577).
     """
     home: dict[int, int] = {}
     for k, tag in enumerate(tags):
@@ -339,12 +339,21 @@ def _tray_outline(cell: np.ndarray, factor: float, edge: bool, block: int = -1) 
     )
 
 
-def find_outlines(image: np.ndarray, scale_field: ScaleField, factor: float) -> list[TrayOutline]:
-    """Every tray in `image` (RGB, `factor` times smaller than the full-size photo; the parameters
-    were tuned at 4) found from its blue plastic, as outlines in full-size photo pixels. Tags are
-    not used. Every tray is taken to be 305 x 366 mm (`TRAY_SIZE_MM`), at the calibration's scale
-    where it lies."""
+def find_outlines(
+    image: np.ndarray, scale_field: ScaleField, factor: float, *, detections: list[TagDetection] | None = None,
+) -> list[TrayOutline]:
+    """Tray outlines in full-size pixels from RGB `image`, reduced by `factor` (tuned at 4).
+    Without detections this is the blue grid alone. Gallery and Randomize both pass detections
+    for the same re-cut of touching trays (#577), reusing the grid's rim mask."""
     rim = _blue_rim(image)
+    outlines = _grid_cut(rim, scale_field, factor)
+    if not detections:
+        return outlines
+    return recut_short_blocks(outlines, detections, image, scale_field, factor, rim=rim)
+
+
+def _grid_cut(rim: np.ndarray, scale_field: ScaleField, factor: float) -> list[TrayOutline]:
+    """Each tray is taken to be 305 x 366 mm at the calibration's scale where it lies."""
     n, labels, stats, _centres = cv2.connectedComponentsWithStats(rim, connectivity=8)
     pieces = []
     for k in range(1, n):
@@ -476,14 +485,14 @@ def _tray_from_tag(tag: TagDetection, ppm: float, sign: int) -> tuple[tuple[floa
 
 def recut_short_blocks(
     outlines: list[TrayOutline], detections: list[TagDetection], image: np.ndarray,
-    scale_field: ScaleField, factor: float,
+    scale_field: ScaleField, factor: float, *, rim: np.ndarray | None = None,
 ) -> list[TrayOutline]:
-    """`outlines` with every block short of tags re-cut from the tags inside it.
+    """`outlines` with short blocks re-cut where a 4 x 5 tag gives an A1 anchor.
 
     A block is short of tags when its outlines hold at least one tag and at least one outline has
     none: more outlines than trays were read there, so its grid cut cannot be trusted (#579). Such
-    a block is replaced by one tray per tag in it, each placed from its tag and moved onto the
-    blue rim beside it, and any outline of the block that no placed tray covers is kept.
+    a block is re-cut from its 4 x 5 tags, each tray placed from its A1 tag and moved onto the
+    blue rim beside it. Any outline of the block that no placed tray covers is kept.
 
     A placed tray's centre must lie inside the block's own blue, within `BLOCK_SLACK_MM`. Without
     that, a tag places a tray in the gangway between two rows, where the rims of the trays above
@@ -495,17 +504,25 @@ def recut_short_blocks(
     short = _blocks_short_of_tags(outlines, tags)
     if not short:
         return outlines
-    rim = _blue_rim(image)
+    # All tray types count towards the number of tags. Only the 4 x 5 tag sits in A1:
+    # applying its offset to a corner bolt, edge tab or disc can even replace two real
+    # outlines with one between them. Keep the grid and its warning without an A1 anchor.
+    from npec_rig.randomization import tray_type  # randomization imports this module
+
+    anchors = [t for t in tags if tray_type(t.tag_id).name == "4x5"]
+    if not anchors:
+        return outlines
+    if rim is None:
+        rim = _blue_rim(image)
     kept = [o for o in outlines if o.block not in short]
     for block in sorted(short):
         members = [o for o in outlines if o.block == block]
-        kept += _recut_block(members, tags, rim, scale_field, factor)
+        kept += _recut_block(members, anchors, rim, scale_field, factor)
     return kept
 
 
 def _blocks_short_of_tags(outlines: list[TrayOutline], tags: list[TagDetection]) -> set[int]:
-    """The blocks `name_trays` warns with `BLOCK_SUSPECT`, by the same rule, so that a block is
-    never warned without being re-cut or re-cut without being warned (#577)."""
+    """Blocks `name_trays` warns with `BLOCK_SUSPECT`. Only these are eligible for a re-cut (#577)."""
     holds = set(tags_at_home(outlines, tags).values())
     per_block = Counter(o.block for o in outlines if o.block >= 0)
     with_tag = {outlines[i].block for i in holds}

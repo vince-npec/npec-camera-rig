@@ -5,37 +5,66 @@
 
 {% block head_extra %}
 <style>
-  /* The table seen from above, north at the top as in the photos: one box per place, where its
-     tray stood in the photo. Page-only layout; the shared rules in style.css are left to the
-     redesign (#125). */
-  .rz-map { position: relative; width: 100%; margin: 4px 0 8px; }
-  .rz-compass { color: var(--fg-2); font-size: 0.85rem; }
-  .rz-cell { position: absolute; box-sizing: border-box; border: 2px solid var(--line); border-radius: 6px;
-             padding: 4px 4px 22px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-             gap: 4px; overflow: hidden; }
-  .rz-cell.empty { border-style: dashed; }
-  .rz-empty { color: var(--fg-2); }
+  #rz-experiment { margin: 0 0 12px; overflow-wrap: anywhere; }
+  #rz-suggestion h2 { margin: 0 0 4px; font-size: 1.3rem; }
+  #rz-suggestion-meta { margin-bottom: 8px; }
+  .rz-note { margin: 0 0 12px; font-size: 0.9rem; }
+  #rz-rule-warning { display: block; padding: 8px 12px; margin: 10px 0; font-size: 0.9rem; }
+  #rz-rule-warning strong, .rz-edge { color: var(--warn); }
+  .rz-compass { display: flex; justify-content: space-between; font-size: 0.9rem; color: var(--fg-2); margin: 8px 0; }
+  .rz-compass.bottom { justify-content: center; }
+  .rz-window { overflow-x: auto; }
+  .rz-window:focus-visible { outline-offset: -3px; }
+  #rz-scroll-hint { margin: 0; font-size: 0.85rem; color: var(--accent); }
+  .rz-map {
+    --space: clamp(5px, 0.6vw, 11px);
+    display: grid; grid-template-columns: max-content repeat(var(--columns), minmax(4.5rem, 1fr));
+    gap: var(--space); width: 100%; min-width: min-content;
+  }
+  .rz-axis { text-align: center; align-self: center; font-size: 0.85rem; color: var(--fg-2); font-weight: 600; }
+  .rz-row { position: sticky; left: 0; align-self: stretch; display: grid; align-items: center; z-index: 1; background: var(--bg); }
+  .rz-group { display: grid; gap: var(--space); min-width: 0; }
+  .rz-cell {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 4px; text-align: center; border-radius: var(--radius);
+    background: var(--surface-2); border: 2px solid var(--line); padding: 6px 3px;
+    min-height: clamp(4.4rem, 11.5vh, 7.5rem); line-height: 1.2; overflow-wrap: anywhere;
+  }
+  .rz-cell.empty { background: transparent; border-style: dashed; color: var(--fg-2); font-size: 0.85rem; }
   .rz-cell.breaks { border-color: var(--warn); }
-  .rz-edge { color: var(--warn); font-size: 0.8rem; font-weight: 700; text-align: center; }
-  .rz-edge .ui-icon { width: 16px; height: 16px; vertical-align: -3px; margin-right: 2px; }
-  .rz-cell .tray { font-size: 1.35rem; font-weight: 700; }
-  /* A1's corner of the tray: a filled triangle with the words "A1 SW" or "A1 NE". */
-  .rz-a1 { position: absolute; font-size: 0.75rem; font-weight: 700; display: flex; align-items: center; gap: 2px; }
-  .rz-a1.sw { left: 4px; bottom: 2px; }
-  .rz-a1.ne { right: 4px; top: 2px; }
+  .rz-cell .tray { font-size: clamp(1rem, 1.65vw, 1.45rem); font-weight: 700; }
+  .rz-edge, .rz-turn, .rz-spot { font-size: 0.8rem; font-weight: 700; }
+  .rz-spot, .rz-turn.keep { color: var(--fg-2); font-weight: 500; }
+  .rz-turn .ui-icon { width: 18px; height: 18px; vertical-align: middle; margin-right: 4px; }
+  /* A1 sits in the requested corner with dedicated room above and below the tray ID. */
+  .rz-cell.corner { padding-block: 1.4rem; }
+  .rz-a1 { position: absolute; color: var(--accent); font-size: 0.8rem; font-weight: 700; display: flex; align-items: center; gap: 4px; }
+  .rz-a1.sw { left: 5px; bottom: 4px; }
+  .rz-a1.ne { right: 5px; top: 4px; }
   .rz-a1 .tri { width: 0; height: 0; border-style: solid; }
-  .rz-a1.sw .tri { border-width: 12px 0 0 12px; border-color: transparent transparent transparent currentColor; }
-  .rz-a1.ne .tri { border-width: 0 12px 12px 0; border-color: transparent currentColor transparent transparent; }
-  .rz-turn { font-size: 0.85rem; font-weight: 700; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .rz-turn .ui-icon { width: 20px; height: 20px; }
-  .rz-turn.keep { font-weight: 400; color: var(--fg-2); }
-  #rz-list td, #rz-list th { text-align: left; }
-  #rz-problems td, #rz-problems th { text-align: left; white-space: normal; }
-  #rz-problems td:first-child { white-space: nowrap; }
+  .rz-a1.sw .tri { border-width: 11px 0 0 11px; border-color: transparent transparent transparent currentColor; }
+  .rz-a1.ne .tri { border-width: 0 11px 11px 0; border-color: transparent currentColor transparent transparent; }
+  #rz-list td, #rz-list th, #rz-problems td, #rz-problems th {
+    font-family: var(--font-ui); text-align: left; white-space: normal; padding-block: 8px;
+  }
+  #rz-list td:first-child, #rz-problems td:first-child { white-space: nowrap; font-weight: 700; }
   #rz-overlay-figure { margin: 0 0 12px; }
-  /* Full width, uncapped: the overlay's words must be readable without enlarging it. */
   #rz-overlay-figure img { max-height: none; }
   .rz-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  #rz-problems .chip, #rz-check-summary .chip { white-space: normal; }
+  @media (max-height: 760px) {
+    #rz-experiment, #rz-suggestion-meta, .rz-note, .rz-compass, #rz-rule-warning { margin: 0 0 4px; }
+    #rz-suggestion h2 { font-size: 1rem; }
+    #rz-rule-warning { padding: 4px 8px; }
+    .rz-compass, #rz-suggestion-meta, .rz-note { font-size: 0.85rem; }
+  }
+  @media (max-width: 700px) {
+    #rz-list thead, #rz-problems thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    #rz-list tr, #rz-problems tr { display: block; border-top: 1px solid var(--line); padding-block: 6px; }
+    #rz-list td, #rz-problems td { display: flex; gap: 8px; border: 0; padding: 4px 0; }
+    #rz-list td[data-label]::before { content: attr(data-label); flex: 0 0 5.2rem; color: var(--fg-2); }
+    .action-bar .btn { white-space: normal; padding: 6px; }
+  }
 </style>
 {% endblock %}
 
@@ -55,19 +84,25 @@
     <h2>Suggested layout</h2>
     <p class="card-meta" id="rz-suggestion-meta"></p>
     <div class="banner warn" role="status" id="rz-rule-warning" hidden></div>
-    <h3>Put the trays like this</h3>
-    <p class="rz-compass">North edge of the table</p>
-    <div class="rz-map" id="rz-map" aria-label="Where each tray goes, north at the top"></div>
-    <p class="rz-compass">South edge of the table</p>
+    <p class="rz-note">Schematic only. Cancel if the rows or empty places do not fit the table.</p>
+    <p id="rz-scroll-hint" hidden>Scroll sideways to see every column.</p>
+    <div class="rz-compass"><span>← West</span><strong>North edge</strong><span>East →</span></div>
+    <div class="rz-window" id="rz-window" role="region" aria-label="Suggested places from west to east, north at the top" tabindex="0">
+      <div class="rz-map" id="rz-map"></div>
+    </div>
+    <div class="rz-compass bottom">South edge</div>
     {% call ui.data_table(["Tray", "Now", "Goes to", "Way round"], id="rz-list") %}{% endcall %}
   </section>
 
 
   {% call ui.help("About randomizing the trays") %}
     <p>The places are where the trays stand in the latest photo, in rows and columns, empty spots
-      too. Randomize gives every tray a random place and says which way round it lies: A1 at
-      SW or NE for a 4 x 5 tray, turn round or keep as is for a 2 x 2 tray. A row of plants that
-      was on the table edge (north, south, west or east) is not put on the edge again.</p>
+      too. Compare the suggested rows and columns with the photo before moving trays. If they
+      do not fit the table, press Cancel and review the tags in Capture.</p>
+    <p>Place A1 at SW or NE for a 4 × 5 tray. Turn or keep a 2 × 2 tray as shown. If its previous
+      orientation was unreadable, compare it with the first photo used for cell names.
+      The rig tries to avoid putting the same row of plants on a table edge twice.
+      Check any warnings before moving trays.</p>
     <p>Move the trays, then press Check layout. The rig takes a photo and marks each tray that
       is not where the layout says, with an arrow to its place or a turning arrow.</p>
   {% endcall %}
@@ -94,19 +129,30 @@
     // How a tray should lie, in words: A1's corner for a 4 x 5 tray, "turn round" or "keep as is"
     // for a 2 x 2 tray (its tag is fixed to it), nothing for a tray whose heading is not read.
     const isCorner = (h) => h === "SW" || h === "NE";
-    const way = (t) => isCorner(t.heading) ? `A1 ${t.heading}` : t.turn === true ? "Turn round" : t.turn === false ? "Keep as is" : "Any way";
-    const a1 = (w) => (w && isCorner(w.heading) ? `, A1 ${w.heading}` : "");
+    function way(t) {
+      if (isCorner(t.heading)) return `A1 ${t.heading}`;
+      if (t.turn === true) return "Turn round";
+      if (t.turn === false) return "Keep as is";
+      if (t.heading === "turned") return "Half turn from first photo";
+      if (t.heading === "as first") return "As in first photo";
+      return "Place only";
+    }
+    function label(name, text, shared) {
+      return text + (shared.has(name) ? ` (at tray ${shared.get(name)} in the original photo)` : "");
+    }
 
-    function todo(t) {
+    function todo(t, shared) {
       const w = t.wanted;
+      const goal = w && label(w.place, w.label, shared);
+      const orientation = w?.heading && (isCorner(w.heading) || t.heading == null) ? ` · ${way(w)}` : "";
       switch (t.status) {
-        case "wrong place": return `Move to ${w.label}${a1(w)}`;
-        case "wrong place, turned": return `Move to ${w.label} and turn round${a1(w)}`;
-        case "turned": return `Turn round${a1(w)}`;
-        case "missing": return `Put on the table: ${w.label}${a1(w)}`;
-        case "heading not read": return "Check by eye which way round it lies";
-        case "not in layout": return "Not in the suggestion: suggest again";
-        default: return "";
+        case "wrong place": return `Move to ${goal}${orientation}`;
+        case "wrong place, turned": return `Move to ${goal} and turn round${orientation}`;
+        case "turned": return `Turn round${orientation}`;
+        case "missing": return `Put on the table at ${goal}${orientation}`;
+        case "heading not read": return `Check by eye${orientation}`;
+        case "not in layout": return "Not in the suggestion. Cancel and suggest again.";
+        default: return t.breaks_rule ? "Review the repeated edge row" : "";
       }
     }
 
@@ -115,60 +161,91 @@
       $("rz-error").hidden = !text;
     }
 
+    // table_places returns every crossing in north-to-south, west-to-east order.
+    // The full name (row-column or row-column-ordinal) is the identity of a place.
+    function grid(places) {
+      const rows = new Map(), shared = new Map();
+      for (const p of places) {
+        const [row, column] = p.name.split("-");
+        if (!rows.has(row)) rows.set(row, new Map());
+        const columns = rows.get(row);
+        if (!columns.has(column)) columns.set(column, []);
+        const group = columns.get(column);
+        group.push(p);
+        if (group.length > 1) {
+          shared.set(group[0].name, group[0].occupant);
+          shared.set(p.name, p.occupant);
+        }
+      }
+      return {rows, shared};
+    }
+
+    // Centres are estimates, not measured footprints or a test of physical fit.
     function drawSuggestion(s) {
       $("rz-suggestion").hidden = !s;
       if (!s) return;
-      $("rz-suggestion-meta").textContent = `Made ${time(s.made_at)}, from the photo of ${time(s.taken_at)}.`;
+      const going = new Map(s.trays.map((t) => [t.place, t]));
+      const {rows, shared} = grid(s.places);
+      const columns = rows.values().next().value;
+      const empty = s.places.length - going.size;
+      $("rz-suggestion-meta").textContent =
+        `${s.trays.length} ${s.trays.length === 1 ? "tray" : "trays"} · ${empty} empty · Photo ${time(s.taken_at)} · Suggested ${time(s.made_at)}`;
       const repeating = s.trays.filter((t) => t.breaks_rule);
-      $("rz-rule-warning").hidden = !repeating.length;
-      $("rz-rule-warning").innerHTML = repeating.map((t) =>
-        `${chip("warn", `Tray ${t.tray_id}`)} A row of its plants that was on the table edge last time is on the edge again. No layout avoids this.`
-      ).join("<br>");
-      // Each place as a tray-sized box where it is on the table, scaled to the map's width.
-      const boxes = s.places.map((p) => {
-        const w = 305 * p.px_per_mm, h = 366 * p.px_per_mm;
-        return {name: p.name, x0: p.centre[0] - w / 2, y0: p.centre[1] - h / 2, w, h};
-      });
-      const minX = Math.min(...boxes.map((b) => b.x0)), minY = Math.min(...boxes.map((b) => b.y0));
-      const spanX = Math.max(...boxes.map((b) => b.x0 + b.w)) - minX;
-      const spanY = Math.max(...boxes.map((b) => b.y0 + b.h)) - minY;
-      $("rz-map").style.aspectRatio = `${spanX} / ${spanY}`;
-      const going = Object.fromEntries(s.trays.map((t) => [t.place, t]));
-      $("rz-map").innerHTML = boxes.map((b) => {
-        const t = going[b.name];
-        const pos = `left:${(100 * (b.x0 - minX)) / spanX}%;top:${(100 * (b.y0 - minY)) / spanY}%;`
-          + `width:${(100 * b.w) / spanX}%;height:${(100 * b.h) / spanY}%`;
-        if (!t) return `<div class="rz-cell empty" style="${pos}"><div class="rz-empty">Empty spot</div></div>`;
+      const unread = s.trays.filter((t) => t.heading != null && t.last.heading == null);
+      const ids = (trays) => (trays.length === 1 ? "tray " : "trays ") + trays.map((t) => t.tray_id).join(", ");
+      const warnings = [];
+      if (shared.size) warnings.push("Several places share a row and column. Use the original tray IDs to tell them apart.");
+      if (unread.length) warnings.push(`Previous orientation unread for ${ids(unread)}. Check the positions and edge rows by eye.`);
+      if (repeating.length) warnings.push(`A plant row stays on an edge for ${ids(repeating)}. No layout avoiding all repeats was found.`);
+      $("rz-rule-warning").hidden = !warnings.length;
+      $("rz-rule-warning").innerHTML = "<strong>Review before moving.</strong> " + esc(warnings.join(" "));
+
+      function cell(p) {
+        const t = going.get(p.name);
+        const spot = shared.has(p.name) ? `<span class="rz-spot">At tray ${esc(p.occupant)}</span>` : "";
+        const attrs = `data-place="${esc(p.name)}" title="${esc(p.label)}"`;
+        if (!t) return `<div class="rz-cell empty" ${attrs}>Empty${spot}</div>`;
         let mark = "";
-        if (t.heading === "NE") mark = `<span class="rz-a1 ne">A1 NE<span class="tri"></span></span>`;
-        else if (t.heading === "SW") mark = `<span class="rz-a1 sw"><span class="tri"></span>A1 SW</span>`;
+        if (t.heading === "NE") mark = '<span class="rz-a1 ne">A1 NE<span class="tri"></span></span>';
+        else if (t.heading === "SW") mark = '<span class="rz-a1 sw"><span class="tri"></span>A1 SW</span>';
         else if (t.turn === true) mark = `<span class="rz-turn">${TURN_ICON}Turn round</span>`;
-        else if (t.turn === false) mark = `<span class="rz-turn keep">Keep as is</span>`;
-        const rule = t.breaks_rule
-          ? `<span class="rz-edge"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg#warn"></use></svg>Edge row again</span>`
-          : "";
-        return `<div class="rz-cell${t.breaks_rule ? " breaks" : ""}" style="${pos}">`
-          + `<div class="tray">Tray ${t.tray_id}</div>${mark}${rule}</div>`;
-      }).join("");
+        else if (t.turn === false) mark = '<span class="rz-turn keep">Keep as is</span>';
+        else if (t.heading != null) mark = `<span class="rz-turn">${way(t)}</span>`;
+        const rule = t.breaks_rule ? '<span class="rz-edge">Edge again</span>' : "";
+        return `<div class="rz-cell${isCorner(t.heading) ? " corner" : ""}${t.breaks_rule ? " breaks" : ""}" ${attrs}>`
+          + `<div class="tray">Tray ${esc(t.tray_id)}</div>${mark}${rule}${spot}</div>`;
+      }
+
+      $("rz-map").style.setProperty("--columns", columns.size);
+      $("rz-map").innerHTML = '<div class="rz-axis rz-row">Row</div>'
+        + [...columns.keys()].map((n) => `<div class="rz-axis">${esc(n)}</div>`).join("")
+        + [...rows].map(([n, groups]) => `<div class="rz-axis rz-row">${esc(n)}</div>`
+          + [...groups.values()].map((group) => `<div class="rz-group">${group.map(cell).join("")}</div>`).join("")
+        ).join("");
       $("rz-list").tBodies[0].innerHTML = s.trays.map((t) =>
-        `<tr><td>Tray ${t.tray_id}</td><td>${esc(t.last.place_label)}</td>`
-        + `<td>${t.place === t.last.place ? "Stays" : esc(t.place_label)}</td><td>${way(t)}</td></tr>`
+        `<tr><td>Tray ${esc(t.tray_id)}</td><td data-label="Now">${esc(label(t.last.place, t.last.place_label, shared))}</td>`
+        + `<td data-label="Goes to">${t.place === t.last.place ? "Stays" : esc(label(t.place, t.place_label, shared))}</td>`
+        + `<td data-label="Way round">${way(t)}</td></tr>`
       ).join("");
     }
+
+    new ResizeObserver(() => {
+      $("rz-scroll-hint").hidden = $("rz-window").scrollWidth <= $("rz-window").clientWidth;
+    }).observe($("rz-map"));
 
     function drawCheck(c) {
       $("rz-check").hidden = !c;
       if (!c) return;
+      const {shared} = grid(c.places || []);
       const wrong = c.trays.filter((t) => t.status !== "in place" || t.breaks_rule);
-      const placed = c.trays.length - wrong.length;
       $("rz-check-summary").innerHTML = (wrong.length
-        ? chip("warn", `${wrong.length} of ${c.trays.length} trays to fix`)
+        ? chip("warn", `${wrong.length} of ${c.trays.length} trays to review`)
         : chip("ok", `All ${c.trays.length} trays in place`)) + ` Photo of ${time(c.taken_at)}.`;
       $("rz-problems").tBodies[0].innerHTML = wrong.length
         ? wrong.map((t) => {
             const [kind, words] = STATUS[t.status];
             const rule = t.breaks_rule ? chip("warn", "Edge row again") : "";
-            return `<tr><td>Tray ${t.tray_id}</td><td><span class="rz-chips">${chip(kind, words)}${rule}</span></td><td>${esc(todo(t))}</td></tr>`;
+            return `<tr><td>Tray ${esc(t.tray_id)}</td><td><span class="rz-chips">${chip(kind, words)}${rule}</span></td><td>${esc(todo(t, shared))}</td></tr>`;
           }).join("")
         : `<tr><td colspan="3">${chip("ok", "Nothing to fix")}</td></tr>`;
       const img = $("rz-overlay");

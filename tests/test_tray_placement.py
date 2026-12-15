@@ -461,6 +461,29 @@ def test_a_second_tag_on_one_tray_does_not_make_a_second_tray_there() -> None:
     assert len(recut_short_blocks(find_outlines(scene, scale, 4), [*tags, spare], scene, scale, 4)) == 5
 
 
+@pytest.mark.parametrize("tag_id, centre", [
+    (76, (3150, 3760)), (150, (1925, 2230)),  # corner bolt or legacy centre mounting
+    (151, (3150, 3760)), (225, (3150, 3760)),  # one well, corner bolt
+    (226, (1925, 2230)), (250, (1925, 2230)),  # disc in a pot
+    (251, (3400, 2000)), (299, (3400, 2000)), (0, (1925, 2230)),  # edge tabs or legacy ID
+])
+def test_a_tag_without_an_a1_cell_cannot_displace_two_touching_trays(tag_id, centre) -> None:
+    # The second tag is hidden. Neither tray provides a known offset from A1.
+    from npec_rig.tray_placement import BLOCK_SUSPECT, find_outlines, name_trays, recut_short_blocks
+
+    scene = _rim_scene((1800, 1300), [(400, 400, 3450, 4060), (3450, 400, 6500, 4060)])
+    scale = scale_field_from_dict(EVEN_10)
+    outlines = find_outlines(scene, scale, 4)
+    tags = [_tag_at(tag_id, *centre)]
+    trays = name_trays(recut_short_blocks(outlines, tags, scene, scale, 4), tags)
+
+    [first, second] = sorted(trays, key=lambda t: t.centre[0])
+    assert (first.tray_id, second.tray_id) == (tag_id, None)
+    assert first.centre == pytest.approx((1925, 2230), abs=10)
+    assert second.centre == pytest.approx((4975, 2230), abs=10)
+    assert all(BLOCK_SUSPECT in t.warnings for t in trays)
+
+
 def test_a_tray_is_found_at_the_calibrations_scale_where_it_lies() -> None:
     """At 5 px/mm a tray is 1525 x 1830 px. Drawn that size it is one tray; at 10 px/mm it would
     be under half a tray and not a tray at all."""

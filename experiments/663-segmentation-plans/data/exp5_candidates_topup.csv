@@ -1,0 +1,12 @@
+day,capture_id,tray_id,cell,sheet_no,living,group,background,over_walls,note
+2026-12-05,27994,8,C1,2,plant,gray-green,soil,yes,
+2026-12-05,27994,8,A3,8,plant,gray-green,soil,yes,
+2026-12-05,27994,8,C3,10,plant,gray-green,soil,no,doubt
+2026-12-05,27994,8,B4,13,plant,gray-green,soil,yes,
+2026-12-05,27994,8,C5,18,plant,gray-green,soil,yes,doubt
+2026-12-05,27994,12,A3,8,plant,gray-green,soil,yes,
+2026-12-05,27994,12,D3,11,plant,gray-green,soil,yes,doubt
+2026-12-12,30010,8,C1,2,plant,gray-green,mat,yes,
+2026-12-12,30010,8,B4,13,plant,gray-green,mat,yes,
+2026-12-12,30010,12,A3,8,plant,gray-green,mat,yes,
+2026-12-12,30010,12,D3,11,plant,gray-green,mat,yes,doubt: part yellow

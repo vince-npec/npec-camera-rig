@@ -144,24 +144,27 @@ window.addEventListener("load", () => {
         {%- if view.view %} · {{ view.view }}{% endif %}
       </dd>
     </dl>
-    {#- Registering a model does not yet straighten the photos. -#}
-    <dl class="readout">
-      <dt>Lens correction</dt>
-      <dd>
-        {%- if lens_in_use.model %}{{ lens_in_use.model_id }}
-        {%- elif lens_in_use.model_id %}{{ ui.chip("warn", "Cannot be read") }} {{ lens_in_use.model_id }}
-        {%- elif view.profile == "table" %}Standard lens, no correction
-        {%- else %}No correction applied. Check the lens on this rig.{% endif -%}
-      </dd>
-    </dl>
-    {%- if lens_in_use.model %}
-    <p class="field-help">Measured {{ lens_in_use.model.measured_at }}. It fits the printed sheets to
+    {#- The lens correction (#599): a standard lens, or a lens model fitted on this rig, chosen per
+        rig. A tap saves at once; while an experiment runs it is confirmed first. -#}
+    <span class="field-label">Lens correction</span>
+    {#- "_standard" cannot be a model id: an id starts with a letter or digit. -#}
+    {%- set lens_options = [("_standard", "Standard lens", "No correction")] %}
+    {%- for m in lens_models %}{% set _ = lens_options.append((m.id, m.id, "Measured " ~ m.measured_at)) %}{% endfor %}
+    {{ ui.choices("lens-choice", "Lens correction", lens_options,
+                  lens_in_use.model_id if lens_in_use.model else (none if lens_in_use.model_id else "_standard")) }}
+    {%- if live_view_problem and lens_in_use.model %}
+    <p class="field-help">{{ ui.chip("warn", "Live view not straightened") }} {{ live_view_problem }}.</p>
+    {%- endif %}
+    {%- if lens_in_use.model_id and not lens_in_use.model %}
+    <p class="field-help">{{ ui.chip("warn", "Cannot be read") }} Lens model {{ lens_in_use.model_id }}: {{ lens_in_use.error }}. Photos are used as taken, and so is the live view.</p>
+    {%- endif %}
+    <p class="field-help" id="lens-help">
+      {%- if lens_in_use.model %}Measured {{ lens_in_use.model.measured_at }}. It fits the printed sheets to
       {{ "%.2f" | format(lens_in_use.model.fit_rms_px) }} px, and
       {{ "%.2f" | format(lens_in_use.model.held_out_rms_px) }} px on sheets left out of the fit.
-      Photos are not straightened with it yet.</p>
-    {%- elif lens_in_use.model_id %}
-    <p class="field-help">{{ lens_in_use.error }}. Photos are used as taken.</p>
-    {%- endif %}
+      The live view on Focus &amp; Square is straightened with it; photos are not straightened yet.
+      {%- elif not lens_in_use.model_id %}{% if view.profile == "table" %}Standard lens, no correction: the live view and photos are used as taken.{% else %}No correction applied. Check the lens on this rig. The live view and photos are used as taken.{% endif %}{% endif -%}
+    </p>
   </section>
   <section class="card" aria-labelledby="tc-title">
     <div class="card-head"><h3 id="tc-title">Rig name and tab icon</h3></div>
@@ -217,6 +220,48 @@ window.addEventListener("load", () => {
       ui.toast("Tab icon colour could not be saved");
     }
     tcShow(tcSaved);
+  });
+
+  // Lens correction (#599): a tap saves at once; while an experiment runs the server asks for a
+  // confirmation first (409), and the choice is sent again with the override.
+  const LENS_MODELS = {{ lens_models_json | tojson }};
+  const lensChoice = $("lens-choice"), lensHelp = $("lens-help");
+  let lensSaved = {{ (lens_in_use.model_id or "_standard") | tojson }}, lensBusy = false;
+  const lensShow = (v) => lensChoice.querySelectorAll("[data-value]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === v)));
+  const lensText = (v) => {
+    const m = LENS_MODELS.find((x) => x.id === v);
+    if (!m) return "{% if view.profile == "table" %}Standard lens, no correction: the live view and photos are used as taken.{% else %}No correction applied. Check the lens on this rig. The live view and photos are used as taken.{% endif %}";
+    return `Measured ${m.measured_at}. It fits the printed sheets to ${m.fit_rms_px.toFixed(2)} px, and ` +
+      `${m.held_out_rms_px.toFixed(2)} px on sheets left out of the fit. The live view on Focus & Square ` +
+      "is straightened with it; photos are not straightened yet.";
+  };
+  const lensPut = (v, override) => fetch("/api/lens", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: v === "_standard" ? null : v, override_experiment_gate: override }) });
+  const lensSaveAs = async (v, override) => {
+    lensBusy = true;  // a second tap while this one is saving is ignored, so answers cannot cross
+    try {
+      const r = await lensPut(v, override);
+      if (r.status === 409 && !override) {
+        const detail = (await r.json()).detail;
+        lensShow(lensSaved);
+        lensBusy = false;
+        ui.confirmPanel({ title: "Change the lens correction?", body: ui.esc(detail.error), ok: "Change it",
+          onOk: () => lensSaveAs(v, true) });
+        return;
+      }
+      if (!r.ok) throw new Error(r.statusText);
+      lensSaved = (await r.json()).in_use || "_standard";
+      lensHelp.textContent = lensText(lensSaved);
+      ui.toast("Lens correction saved: " + (lensSaved === "_standard" ? "standard lens" : lensSaved));
+    } catch (err) {
+      ui.toast("Lens correction could not be saved");
+    }
+    lensBusy = false;
+    lensShow(lensSaved);
+  };
+  if (lensChoice) ui.bindChoices(lensChoice, (v) => {
+    if (lensBusy) { lensShow(lensSaved); return; }
+    if (v !== lensSaved) lensSaveAs(v, false);
   });
 
   // Save sits in the action bar, shown on the Rig settings tab only.

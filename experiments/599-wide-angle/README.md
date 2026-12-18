@@ -46,3 +46,8 @@ The figure scripts (`trays.py`, `draw.py`, `plotdata.py`, `plot.py`, with `undis
 `b-before-after.jpg` and `b-residuals.png` on 2026-12-11; they read intermediate files
 (`tr_z075.pkl`) that `trays.py lens_model.json equisolid 0.75 exp/142825_886606 tr_z075` writes.
 They were not rerun from an empty folder.
+
+`serve_photo.py PORT PHOTO` runs the app on 127.0.0.1 with a synthetic camera whose live frames
+are a t2-extreme photo scaled to live size: for looking at the straightened live view (#599
+part 2) without the rig. Set the `NPEC_RIG_*` folders to a scratch folder first; it made the
+level-overlay figure of section 62.3.

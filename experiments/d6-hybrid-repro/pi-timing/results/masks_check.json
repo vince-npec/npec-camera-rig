@@ -1,0 +1,202 @@
+{
+ "grow_j4": {
+  "all_identical": true,
+  "rows": [
+   {
+    "capture_id": 25083,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2041725,
+    "mask_px_ref": 2041725,
+    "mask_px_65_6": 2041725,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 26523,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2052015,
+    "mask_px_ref": 2052015,
+    "mask_px_65_6": 2052015,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 27963,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2128888,
+    "mask_px_ref": 2128888,
+    "mask_px_65_6": 2128888,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 29403,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2155552,
+    "mask_px_ref": 2155552,
+    "mask_px_65_6": 2155552,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 30844,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2183178,
+    "mask_px_ref": 2183178,
+    "mask_px_65_6": 2183178,
+    "mask_px_equal_65_6": true
+   }
+  ]
+ },
+ "grow_j2": {
+  "all_identical": true,
+  "rows": [
+   {
+    "capture_id": 25083,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2041725,
+    "mask_px_ref": 2041725,
+    "mask_px_65_6": 2041725,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 26523,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2052015,
+    "mask_px_ref": 2052015,
+    "mask_px_65_6": 2052015,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 27963,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2128888,
+    "mask_px_ref": 2128888,
+    "mask_px_65_6": 2128888,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 29403,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2155552,
+    "mask_px_ref": 2155552,
+    "mask_px_65_6": 2155552,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 30844,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2183178,
+    "mask_px_ref": 2183178,
+    "mask_px_65_6": 2183178,
+    "mask_px_equal_65_6": true
+   }
+  ]
+ },
+ "forest_j4": {
+  "all_identical": true,
+  "rows": [
+   {
+    "capture_id": 25083,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2147819,
+    "mask_px_ref": 2147819,
+    "mask_px_65_6": 2147819,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 26523,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2172989,
+    "mask_px_ref": 2172989,
+    "mask_px_65_6": 2172989,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 27963,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2253380,
+    "mask_px_ref": 2253380,
+    "mask_px_65_6": 2253380,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 29403,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2285794,
+    "mask_px_ref": 2285794,
+    "mask_px_65_6": 2285794,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 30844,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2323603,
+    "mask_px_ref": 2323603,
+    "mask_px_65_6": 2323603,
+    "mask_px_equal_65_6": true
+   }
+  ]
+ },
+ "forest_j2": {
+  "all_identical": true,
+  "rows": [
+   {
+    "capture_id": 25083,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2147819,
+    "mask_px_ref": 2147819,
+    "mask_px_65_6": 2147819,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 26523,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2172989,
+    "mask_px_ref": 2172989,
+    "mask_px_65_6": 2172989,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 27963,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2253380,
+    "mask_px_ref": 2253380,
+    "mask_px_65_6": 2253380,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 29403,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2285794,
+    "mask_px_ref": 2285794,
+    "mask_px_65_6": 2285794,
+    "mask_px_equal_65_6": true
+   },
+   {
+    "capture_id": 30844,
+    "hash_equal": true,
+    "tray_px_equal": true,
+    "mask_px_pi": 2323603,
+    "mask_px_ref": 2323603,
+    "mask_px_65_6": 2323603,
+    "mask_px_equal_65_6": true
+   }
+  ]
+ }
+}

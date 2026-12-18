@@ -1,0 +1,24 @@
+Metrology log 65.7: set B (log 64.14's 60 plants, capture 33918), 64.14.2's code and statistics
+
+Reproduction check, grow: 60 of 60 plants have the same method_px and ref_px as 64.14.2's items_grow.csv (0 differ). Recomputed: mean IoU 0.787 (logged 0.787), median r 0.808 (0.808), pairs inside 2 (2), worst -C/Fl43 1.184 (1.123 to 1.254) (-C/Fl43 1.184 (1.123 to 1.254)), twins swapped 1 (1).
+Check PASSED.
+
+| Mask | Pairs inside ±5% (of 15) | Worst pair (90% interval) | Mean IoU | Pairs inside, 10 twins swapped to from-scratch outlines | Mean r | Median r (10th to 90th pct) | -C/Fl43 (90% interval) | Seed 663: pairs inside / swapped |
+|---|---|---|---|---|---|---|---|---|
+| Grow from leaf cores | 2 | -C/Fl43 1.184 (1.123 to 1.254) | 0.787 | 1 | 0.799 | 0.808 (0.692 to 0.875) | 1.184 (1.123 to 1.254) | 2 / 0 |
+| SAM 3, the D6 study's settings | 15 | -C/Gld12 1.020 (1.007 to 1.037) | 0.954 | 13 | 0.998 | 0.995 (0.979 to 1.021) | 1.012 (0.997 to 1.030) | 15 / 13 |
+| Hybrid (grown + SAM 3, blue trays) | 6 | -C/Fl43 1.083 (1.052 to 1.114) | 0.897 | 5 | 0.920 | 0.929 (0.869 to 0.960) | 1.083 (1.052 to 1.114) | 6 / 5 |
+
+Seed 663 worst pair: Grow from leaf cores -C/Fl43 1.184 (1.123 to 1.254); SAM 3, the D6 study's settings -C/Gld12 1.020 (1.007 to 1.037); Hybrid (grown + SAM 3, blue trays) -C/Fl43 1.083 (1.053 to 1.115)
+Median IoU: Grow from leaf cores 0.794; SAM 3, the D6 study's settings 0.956; Hybrid (grown + SAM 3, blue trays) 0.897
+Plants with IoU below 0.5: Grow from leaf cores none; SAM 3, the D6 study's settings none; Hybrid (grown + SAM 3, blue trays) none
+
+Group mean r: | Mask | +C | -C | Fl43 | Fl55 | Gld12 | Ze96 |
+| Grow from leaf cores | 0.851 | 0.862 | 0.728 | 0.725 | 0.811 | 0.814 |
+| SAM 3, the D6 study's settings | 0.995 | 1.010 | 0.997 | 0.995 | 0.989 | 1.002 |
+| Hybrid (grown + SAM 3, blue trays) | 0.946 | 0.953 | 0.881 | 0.886 | 0.923 | 0.929 |
+
+Group median r: | Mask | +C | -C | Fl43 | Fl55 | Gld12 | Ze96 |
+| Grow from leaf cores | 0.854 | 0.868 | 0.750 | 0.736 | 0.818 | 0.809 |
+| SAM 3, the D6 study's settings | 0.990 | 1.002 | 0.999 | 0.995 | 0.986 | 1.007 |
+| Hybrid (grown + SAM 3, blue trays) | 0.939 | 0.951 | 0.894 | 0.895 | 0.922 | 0.932 |

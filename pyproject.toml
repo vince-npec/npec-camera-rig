@@ -12,6 +12,7 @@ dependencies = [
     "pillow",
     "jinja2",
     "pyyaml",
+    "markdown-it-py",
 ]
 
 [project.optional-dependencies]

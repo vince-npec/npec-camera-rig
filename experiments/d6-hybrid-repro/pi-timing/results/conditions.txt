@@ -1,0 +1,132 @@
+== run 2026-12-17T13:40:24Z, cap 3500000 kB, 4 CPUs, MemTotal:        8255824 kB
+app version: 7a670cb rig.db locks in images.py: wait like every other connection, keep tags and thumbnails (#465 parts 1-3) (#656)
+experiments (id, state): [(5, 'stopped'), (4, 'stopped'), (3, 'purged'), (2, 'purged'), (1, 'purged')]
+waited 60 s before the method; load average 0.24 0.20 0.09
+-- before grow, 4 jobs, ulimit -v 3500000 2026-12-17T13:41:24Z
+ 14:41:24 up 15 days, 17:15,  2 users,  load average: 0.24, 0.20, 0.09
+temp=53.8'C
+throttled=0x0
+cpu0 1500000 kHz ondemand
+cpu1 1500000 kHz ondemand
+cpu2 1500000 kHz ondemand
+cpu3 1500000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.49 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.71 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+      5 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+Mem:            8062        1117         519         125        6767        6945
+exit status 0
+-- after grow, 4 jobs 2026-12-17T13:41:42Z
+ 14:41:42 up 15 days, 17:16,  2 users,  load average: 0.46, 0.25, 0.11
+temp=59.8'C
+throttled=0x0
+cpu0 2400000 kHz ondemand
+cpu1 2400000 kHz ondemand
+cpu2 2400000 kHz ondemand
+cpu3 2400000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+     54 root      20   0       0      0      0 S  18.2   0.0   0:58.30 kcompac+
+   1188 root      20   0 1288752  48832  25312 S   9.1   0.6  13:51.50 tailsca+
+  74416 pi        20   0 1036720 189664  56656 S   9.1   2.3     12,50 python
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.49 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.71 kthreadd
+Mem:            8062        1232        1174         125        5933        6829
+waited 60 s before the method; load average 0.17 0.20 0.10
+-- before forest, 4 jobs, ulimit -v 3500000 2026-12-17T13:42:42Z
+ 14:42:42 up 15 days, 17:17,  2 users,  load average: 0.17, 0.20, 0.10
+temp=54.9'C
+throttled=0x0
+cpu0 1500000 kHz ondemand
+cpu1 1500000 kHz ondemand
+cpu2 1500000 kHz ondemand
+cpu3 1500000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.49 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.71 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+      5 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+Mem:            8062        1053        1352         125        5933        7008
+exit status 0
+-- after forest, 4 jobs 2026-12-17T13:46:27Z
+ 14:46:27 up 15 days, 17:20,  2 users,  load average: 3.14, 1.74, 0.76
+temp=71.4'C
+throttled=0x0
+cpu0 2400000 kHz ondemand
+cpu1 2400000 kHz ondemand
+cpu2 2400000 kHz ondemand
+cpu3 2400000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.60 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.71 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+      5 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+Mem:            8062        1101        1598         125        5639        6960
+waited 130 s before the method; load average 0.42 1.15 0.66
+-- before grow, 2 jobs, ulimit -v 3500000 2026-12-17T13:48:37Z
+ 14:48:37 up 15 days, 17:23,  4 users,  load average: 0.42, 1.15, 0.66
+temp=61.5'C
+throttled=0x0
+cpu0 1500000 kHz ondemand
+cpu1 1500000 kHz ondemand
+cpu2 1500000 kHz ondemand
+cpu3 1500000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.64 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.71 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+      5 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+Mem:            8062        1060        1639         126        5639        7002
+exit status 0
+-- after grow, 2 jobs 2026-12-17T13:48:55Z
+ 14:48:55 up 15 days, 17:23,  4 users,  load average: 0.77, 1.19, 0.69
+temp=65.9'C
+throttled=0x0
+cpu0 2400000 kHz ondemand
+cpu1 2400000 kHz ondemand
+cpu2 2400000 kHz ondemand
+cpu3 2400000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+  74416 pi        20   0 1036720 189664  56656 S  10.0   2.3     12,51 python
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.64 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.71 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+Mem:            8062        1367        1327         126        5644        6694
+waited 60 s before the method; load average 0.43 1.02 0.66
+-- before forest, 2 jobs, ulimit -v 3500000 2026-12-17T13:49:55Z
+ 14:49:55 up 15 days, 17:24,  4 users,  load average: 0.43, 1.02, 0.66
+temp=60.9'C
+throttled=0x0
+cpu0 1500000 kHz ondemand
+cpu1 1500000 kHz ondemand
+cpu2 1500000 kHz ondemand
+cpu3 1500000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+   1188 root      20   0 1288752  50400  25312 S  10.0   0.6  13:52.82 tailsca+
+  74416 pi        20   0 1036720 189664  56656 S  10.0   2.3     12,51 python
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.65 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.71 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+Mem:            8062        1061        1634         126        5644        7001
+exit status 0
+-- after forest, 2 jobs 2026-12-17T13:53:45Z
+ 14:53:45 up 15 days, 17:28,  4 users,  load average: 1.66, 1.42, 0.91
+temp=74.7'C
+throttled=0x0
+cpu0 2400000 kHz ondemand
+cpu1 2400000 kHz ondemand
+cpu2 2400000 kHz ondemand
+cpu3 2400000 kHz ondemand
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+  74416 pi        20   0 1036720 189664  56656 S  10.0   2.3     12,52 python
+      1 root      20   0   26160  15648  10272 S   0.0   0.2   2:11.69 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:00.72 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+Mem:            8062        1164        1563         126        5612        6897
+== done 2026-12-17T13:53:46Z

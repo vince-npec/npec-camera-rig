@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import io
+import socket
 import threading
 import time
 import zipfile
@@ -309,7 +310,7 @@ def test_an_unnamed_experiment_exports_under_its_folder_name() -> None:
     assert f'filename="{experiment["folder"]}_export_' in part.headers["content-disposition"]
 
 
-def test_the_export_holds_each_trays_hours_in_each_table_location() -> None:
+def test_the_export_holds_each_trays_hours_in_each_table_location(monkeypatch: pytest.MonkeyPatch) -> None:
     """#332, hand-worked: tray 7 in NW from 1 October 00:00 to 3 October 00:00 (48 h), then in SE
     from 00:01 to 06:01 (6 h). Tray 8 in SW for the same 48 h; its 3 minutes in NM is a nudge, so
     its SW stay runs to its last photo there, 00:04 (48 h 4 min)."""
@@ -317,6 +318,7 @@ def test_the_export_holds_each_trays_hours_in_each_table_location() -> None:
 
     from tests.helpers import table_calibration, table_photo
 
+    monkeypatch.setattr(socket, "gethostname", lambda: "seam-rig-07")
     table_calibration()
     experiment = captures.start_experiment(captures.create_experiment(name="Dwell")["id"])
     for when, trays in [
@@ -329,9 +331,9 @@ def test_the_export_holds_each_trays_hours_in_each_table_location() -> None:
     rows = list(csv.reader(io.StringIO(files["time-in-table-location.csv"].decode())))
     readme = files["README.txt"].decode()
     assert rows == [
-        ["tray", "NW_h", "NM_h", "NE_h", "SW_h", "SM_h", "SE_h"],
-        ["7", "48.00", "0.00", "0.00", "0.00", "0.00", "6.00"],
-        ["8", "0.00", "0.00", "0.00", "48.07", "0.00", "0.00"],
+        ["rig", "tray", "NW_h", "NM_h", "NE_h", "SW_h", "SM_h", "SE_h"],
+        ["seam-rig-07", "7", "48.00", "0.00", "0.00", "0.00", "0.00", "6.00"],
+        ["seam-rig-07", "8", "0.00", "0.00", "0.00", "48.07", "0.00", "0.00"],
     ]
     assert "time-in-table-location.csv" in readme
 
@@ -416,8 +418,8 @@ def test_the_export_holds_each_trays_area_by_grow_from_leaf_cores_beside_the_fix
     assert picked == [("1156.0", "900.0", "-0.035", "0.035"), ("", "910.0", "", "")]
     # Aaron, 2026-11-11 (option 1): the two areas side by side after the location, named as in the
     # Gallery; no internal method strings.
-    assert list(rows[0])[:6] == ["file", "taken_at", "tray", "location", "plant_area_grow_from_leaf_cores_mm2",
-                                 "plant_area_fixed_green_cutoff_mm2"]
+    assert list(rows[0])[1:7] == ["file", "taken_at", "tray", "location", "plant_area_grow_from_leaf_cores_mm2",
+                                  "plant_area_fixed_green_cutoff_mm2"]
     assert not {"segmenter", "cores_method"} & set(rows[0])
 
 
@@ -455,9 +457,10 @@ def test_the_export_holds_each_cells_area_and_status_by_grow_from_leaf_cores() -
     rows = list(csv.DictReader(io.StringIO(files["cell-readings.csv"].decode())))
     picked = [(r["cell"], r["status_fixed_green_cutoff"], r["plant_area_fixed_green_cutoff_mm2"],
                r["status_grow_from_leaf_cores"], r["plant_area_grow_from_leaf_cores_mm2"]) for r in rows]
-    assert list(rows[0])[:9] == ["file", "taken_at", "tray", "cell", "location", "plant_area_grow_from_leaf_cores_mm2",
-                                 "plant_area_fixed_green_cutoff_mm2", "status_grow_from_leaf_cores",
-                                 "status_fixed_green_cutoff"]
+    assert list(rows[0])[1:10] == [
+        "file", "taken_at", "tray", "cell", "location", "plant_area_grow_from_leaf_cores_mm2",
+        "plant_area_fixed_green_cutoff_mm2", "status_grow_from_leaf_cores", "status_fixed_green_cutoff",
+    ]
     assert not {"segmenter", "cell_rule"} & set(rows[0])
     assert picked == [
         ("A1", "tag", "", "tag", ""),
@@ -1370,3 +1373,25 @@ def test_export_readme_and_experiment_json_agree_after_an_interrupted_metadata_w
     _export, files = _unzipped(experiment["id"])
     assert json.loads(files["experiment.json"]) == experiment
     assert "PARTIAL EXPORT" not in files["README.txt"].decode()
+
+
+def test_the_readme_names_the_rig_that_made_the_export(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#472: the README says which rig built the export, read when the export is built."""
+    monkeypatch.setattr(socket, "gethostname", lambda: "seam-rig-07")
+    experiment = _stopped_experiment_with_photos()
+    _export, files = _unzipped(experiment["id"])
+    assert "Exported on rig: seam-rig-07" in files["README.txt"].decode().splitlines()
+
+
+def test_every_line_of_every_csv_names_the_rig_that_made_the_export(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#472: tray numbers repeat between chambers, so each of the four CSVs of the data part
+    starts with a `rig` column, the same on every line."""
+    monkeypatch.setattr(socket, "gethostname", lambda: "seam-rig-07")
+    experiment = _experiment_with_cells(1)
+    _export, files = _unzipped(experiment["id"])
+    for name in ("captures.csv", "tray-readings.csv", "cell-readings.csv", "time-in-table-location.csv"):
+        rows = list(csv.DictReader(io.StringIO(files[name].decode())))
+        header = files[name].decode().split("\n", 1)[0].split(",")
+        assert header[0] == "rig", name
+        assert rows, f"{name} has no data lines"
+        assert {r["rig"] for r in rows} == {"seam-rig-07"}, name

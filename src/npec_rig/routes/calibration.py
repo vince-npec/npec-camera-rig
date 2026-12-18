@@ -523,7 +523,7 @@ def live_level_overlay() -> Response:
     docstring for the physical argument. Polled every 500ms while Step 2 of the wizard is showing.
     """
     manager = CameraManager.instance()
-    frame = manager.capture_array()
+    frame = manager.live_view_array()  # straightened with a lens model (#599)
     readings = corner_level_readings(photo_tags.detect_tags(frame))
     image = render_level_overlay(frame, readings)
     return Response(content=array_to_jpeg(image), media_type="image/jpeg")

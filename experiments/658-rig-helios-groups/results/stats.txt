@@ -1,0 +1,261 @@
+Rig / Helios by treatment group, experiment 18 (issue #658). Method: method.md (written before this ran).
+Plant-dates used: 120 of 120. Excluded: 0
+over_other_cells flags on the rig (before/after) among used plant-dates: 0
+
+================ PRIMARY: y = ln(sqrt(before*after) / Helios export), per date ================
+
+--- 2026-11-06 primary ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.781       +11.4%     -3.4% to  +28.5%   0.0365  undecided
+-C     10  0.764        +8.5%     -1.7% to  +19.6%   0.0261  undecided
+Fl43   10  0.632       -13.6%    -26.6% to   +1.6%   0.0151  undecided
+Fl55   10  0.635       -13.2%    -28.2% to   +4.9%   0.0357  undecided
+Gld12  10  0.740        +4.4%    -11.3% to  +22.9%   0.4306  undecided
+Ze96   10  0.748        +5.8%     -5.7% to  +18.5%   0.1672  undecided
+ANOVA F = 4.88, p = 0.0009; Kruskal-Wallis H = 24.37, p = 0.0002; all plants mean ratio 0.714
+
+--- 2026-11-12 primary ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.747        +7.4%     +0.6% to  +14.6%   0.0045  disagree
+-C     10  0.773       +11.9%     -1.3% to  +26.8%   0.0152  undecided
+Fl43   10  0.637       -11.3%    -19.5% to   -2.2%   0.0020  disagree
+Fl55   10  0.667        -6.3%    -15.5% to   +3.9%   0.0753  undecided
+Gld12  10  0.711        +1.2%     -6.2% to   +9.2%   0.6517  ruled out above 10%
+Ze96   10  0.698        -1.1%    -13.6% to  +13.2%   0.8016  undecided
+ANOVA F = 5.70, p = 0.0003; Kruskal-Wallis H = 24.10, p = 0.0002; all plants mean ratio 0.704
+
+================ PRIMARY: both dates, y centred within date, mean per plant ================
+
+--- pooled primary ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  1.077        +9.4%     -0.4% to  +20.0%   0.0107  undecided
+-C     10  1.084       +10.2%     -0.7% to  +22.2%   0.0124  undecided
+Fl43   10  0.895       -12.4%    -21.8% to   -2.0%   0.0028  disagree
+Fl55   10  0.917        -9.8%    -18.8% to   +0.1%   0.0089  undecided
+Gld12  10  1.023        +2.8%     -7.9% to  +14.6%   0.4564  undecided
+Ze96   10  1.019        +2.3%     -7.2% to  +12.7%   0.4979  undecided
+ANOVA F = 7.32, p = 0.0000; Kruskal-Wallis H = 25.73, p = 0.0001; all plants mean ratio 1.000
+
+Group x date: per plant delta = y(12 Nov) - y(6 Nov)
+  +C     mean delta -4.5 log-points (sd 10.8)
+  -C     mean delta +1.2 log-points (sd 6.7)
+  Fl43   mean delta +0.8 log-points (sd 13.4)
+  Fl55   mean delta +5.0 log-points (sd 21.0)
+  Gld12  mean delta -3.9 log-points (sd 11.8)
+  Ze96   mean delta -7.0 log-points (sd 14.6)
+  ANOVA on delta F = 1.05, p = 0.3957; Kruskal-Wallis H = 5.00, p = 0.4158
+
+================ MOVEMENT: m = ln(rig after / rig before), + = bigger after ================
+
+--- movement 2026-11-06: all plants mean m +6.7% (sd 21.1 log-points), bigger after on 39 of 60 ---
+group  n  mean m (99.17% range of the mean)     vs other 5 (99.17% range)      Welch p
++C     10    +5.7% (  -9.2% to  +23.0%)     -1.1% ( -15.9% to  +16.2%)  0.8378  bigger after 7/10
+-C     10    +5.4% (  -2.4% to  +13.7%)     -1.5% ( -11.7% to   +9.8%)  0.6988  bigger after 7/10
+Fl43   10    -4.4% ( -26.7% to  +24.9%)    -12.3% ( -32.9% to  +14.6%)  0.1457  bigger after 5/10
+Fl55   10   +12.5% ( -24.3% to  +67.1%)     +6.6% ( -28.3% to  +58.3%)  0.6083  bigger after 6/10
+Gld12  10    +8.4% (  -5.7% to  +24.7%)     +1.9% ( -12.4% to  +18.6%)  0.7164  bigger after 6/10
+Ze96   10   +13.6% (  -4.1% to  +34.6%)     +7.8% (  -9.7% to  +28.7%)  0.2201  bigger after 8/10
+ANOVA F = 0.86, p = 0.5159; Kruskal-Wallis H = 4.56, p = 0.4724
+
+--- movement 2026-11-12: all plants mean m +3.3% (sd 9.7 log-points), bigger after on 36 of 60 ---
+group  n  mean m (99.17% range of the mean)     vs other 5 (99.17% range)      Welch p
++C     10    +1.7% (  -5.2% to   +9.2%)     -1.8% (  -8.9% to   +5.8%)  0.4826  bigger after 8/10
+-C     10    +4.4% (  -8.7% to  +19.3%)     +1.3% ( -11.5% to  +15.8%)  0.7722  bigger after 6/10
+Fl43   10    +5.3% (  -6.2% to  +18.3%)     +2.4% (  -9.0% to  +15.1%)  0.5398  bigger after 7/10
+Fl55   10    +1.3% (  -9.3% to  +13.0%)     -2.3% ( -12.6% to   +9.1%)  0.5161  bigger after 4/10
+Gld12  10    -0.3% (  -8.2% to   +8.3%)     -4.1% ( -12.0% to   +4.4%)  0.1548  bigger after 4/10
+Ze96   10    +7.5% (  -2.1% to  +18.1%)     +4.9% (  -4.6% to  +15.5%)  0.1440  bigger after 7/10
+ANOVA F = 0.84, p = 0.5294; Kruskal-Wallis H = 4.93, p = 0.4242
+
+--- movement pooled: all plants mean m +5.0% (sd 11.4 log-points), bigger after on 41 of 60 ---
+group  n  mean m (99.17% range of the mean)     vs other 5 (99.17% range)      Welch p
++C     10    +3.7% (  -4.7% to  +12.8%)     -1.5% (  -9.9% to   +7.7%)  0.6301  bigger after 7/10
+-C     10    +4.9% (  -3.3% to  +13.7%)     -0.1% (  -8.5% to   +8.9%)  0.9609  bigger after 7/10
+Fl43   10    +0.4% ( -13.2% to  +16.0%)     -5.3% ( -18.1% to   +9.6%)  0.2625  bigger after 5/10
+Fl55   10    +6.7% ( -12.1% to  +29.6%)     +2.0% ( -16.0% to  +23.8%)  0.7435  bigger after 6/10
+Gld12  10    +4.0% (  -6.2% to  +15.3%)     -1.1% ( -11.1% to   +9.9%)  0.7462  bigger after 6/10
+Ze96   10   +10.5% (  +1.6% to  +20.2%)     +6.4% (  -2.7% to  +16.3%)  0.0541  bigger after 10/10
+ANOVA F = 0.78, p = 0.5656; Kruskal-Wallis H = 4.41, p = 0.4920
+
+================ CHECKS (do not change the primary verdict) ================
+
+--- 2026-11-06 before photo only ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.760       +12.0%     -7.3% to  +35.4%   0.0868  undecided
+-C     10  0.744        +9.3%     -1.2% to  +20.9%   0.0189  undecided
+Fl43   10  0.646        -7.7%    -19.3% to   +5.4%   0.0953  undecided
+Fl55   10  0.598       -15.9%    -40.6% to  +19.1%   0.1322  undecided
+Gld12  10  0.711        +3.4%    -14.0% to  +24.3%   0.5914  undecided
+Ze96   10  0.702        +1.8%    -14.4% to  +21.1%   0.7550  undecided
+ANOVA F = 2.36, p = 0.0524; Kruskal-Wallis H = 13.38, p = 0.0201; all plants mean ratio 0.691
+
+--- 2026-11-12 before photo only ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.741        +8.3%     +0.1% to  +17.2%   0.0076  disagree
+-C     10  0.757       +11.2%     -1.5% to  +25.6%   0.0177  undecided
+Fl43   10  0.621       -12.3%    -21.8% to   -1.7%   0.0034  disagree
+Fl55   10  0.663        -5.2%    -14.0% to   +4.5%   0.1225  undecided
+Gld12  10  0.712        +3.4%     -5.8% to  +13.4%   0.3034  undecided
+Ze96   10  0.673        -3.4%    -16.6% to  +11.8%   0.4627  undecided
+ANOVA F = 5.44, p = 0.0004; Kruskal-Wallis H = 19.35, p = 0.0017; all plants mean ratio 0.693
+
+--- pooled before photo only ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  1.084       +10.2%     -1.9% to  +23.7%   0.0228  undecided
+-C     10  1.085       +10.2%     +0.8% to  +20.6%   0.0047  disagree
+Fl43   10  0.916       -10.0%    -18.3% to   -0.9%   0.0045  disagree
+Fl55   10  0.910       -10.7%    -24.2% to   +5.2%   0.0487  undecided
+Gld12  10  1.028        +3.4%     -9.0% to  +17.4%   0.4362  undecided
+Ze96   10  0.993        -0.8%    -11.6% to  +11.2%   0.8272  undecided
+ANOVA F = 5.04, p = 0.0007; Kruskal-Wallis H = 20.71, p = 0.0009; all plants mean ratio 1.000
+
+--- 2026-11-06 after photo only ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.803       +10.8%     -3.2% to  +26.8%   0.0379  undecided
+-C     10  0.784        +7.6%     -4.9% to  +21.8%   0.0988  undecided
+Fl43   10  0.618       -19.1%    -38.2% to   +5.9%   0.0278  undecided
+Fl55   10  0.673       -10.4%    -24.5% to   +6.3%   0.0692  undecided
+Gld12  10  0.771        +5.4%    -11.5% to  +25.5%   0.3731  undecided
+Ze96   10  0.798        +9.8%     -1.5% to  +22.5%   0.0216  undecided
+ANOVA F = 4.77, p = 0.0011; Kruskal-Wallis H = 18.65, p = 0.0022; all plants mean ratio 0.738
+
+--- 2026-11-12 after photo only ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.754        +6.4%     -0.9% to  +14.2%   0.0203  undecided
+-C     10  0.790       +12.6%     -4.1% to  +32.2%   0.0370  undecided
+Fl43   10  0.654       -10.2%    -19.8% to   +0.5%   0.0109  undecided
+Fl55   10  0.671        -7.4%    -19.0% to   +6.0%   0.0989  undecided
+Gld12  10  0.710        -0.9%     -8.7% to   +7.5%   0.7556  ruled out above 10%
+Ze96   10  0.724        +1.3%    -12.0% to  +16.6%   0.7751  undecided
+ANOVA F = 4.04, p = 0.0034; Kruskal-Wallis H = 19.99, p = 0.0013; all plants mean ratio 0.716
+
+--- pooled after photo only ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  1.071        +8.6%     -0.7% to  +18.7%   0.0143  undecided
+-C     10  1.083       +10.1%     -3.5% to  +25.5%   0.0409  undecided
+Fl43   10  0.875       -14.8%    -27.7% to   +0.4%   0.0096  undecided
+Fl55   10  0.925        -8.9%    -18.9% to   +2.4%   0.0282  undecided
+Gld12  10  1.018        +2.2%     -8.9% to  +14.7%   0.5791  undecided
+Ze96   10  1.045        +5.5%     -4.4% to  +16.4%   0.1275  undecided
+ANOVA F = 6.05, p = 0.0002; Kruskal-Wallis H = 22.52, p = 0.0004; all plants mean ratio 1.000
+
+Tray as a covariate (y ~ tray + group):
+  2026-11-06: group given tray F(5,48) = 5.64, p = 0.0004
+  2026-11-12: group given tray F(5,48) = 6.10, p = 0.0002
+
+================ SECONDARY: same rule on both cameras (rule A, 35.21), and the two segmentations ================
+camera = ln(rig ruleA / Helios ruleA); rig_seg = ln(rig grown / rig ruleA); helios_seg = ln(Helios ruleA / Helios export)
+
+--- 2026-11-06 sec_camera ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  1.002        +9.2%     -6.6% to  +27.7%   0.0998  undecided
+-C     10  0.998        +8.7%     +0.3% to  +17.9%   0.0063  disagree
+Fl43   10  0.879        -6.6%    -16.7% to   +4.6%   0.0890  undecided
+Fl55   10  0.801       -16.4%    -29.9% to   -0.4%   0.0073  disagree
+Gld12  10  0.959        +3.7%     -6.2% to  +14.7%   0.3049  undecided
+Ze96   10  0.962        +4.1%     -4.6% to  +13.6%   0.2025  undecided
+ANOVA F = 5.98, p = 0.0002; Kruskal-Wallis H = 19.81, p = 0.0014; all plants mean ratio 0.931
+
+--- 2026-11-12 sec_camera ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.888        +4.7%     -1.2% to  +10.9%   0.0322  undecided
+-C     10  0.912        +8.1%     -1.8% to  +19.0%   0.0259  undecided
+Fl43   10  0.803        -7.2%    -17.2% to   +3.9%   0.0589  undecided
+Fl55   10  0.796        -8.2%    -18.3% to   +3.2%   0.0391  undecided
+Gld12  10  0.868        +1.9%     -4.5% to   +8.8%   0.4047  ruled out above 10%
+Ze96   10  0.867        +1.8%     -6.7% to  +11.0%   0.5440  undecided
+ANOVA F = 4.26, p = 0.0025; Kruskal-Wallis H = 15.89, p = 0.0072; all plants mean ratio 0.854
+
+--- 2026-11-06 sec_rig_seg ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.734        +2.2%     -5.3% to  +10.3%   0.4202  undecided
+-C     10  0.737        +2.8%     -5.8% to  +12.3%   0.3651  undecided
+Fl43   10  0.671        -8.1%    -21.9% to   +8.0%   0.1192  undecided
+Fl55   10  0.716        -0.8%    -14.2% to  +14.8%   0.8700  undecided
+Gld12  10  0.735        +2.4%    -12.4% to  +19.7%   0.6301  undecided
+Ze96   10  0.732        +1.9%     -7.6% to  +12.4%   0.5698  undecided
+ANOVA F = 0.98, p = 0.4395; Kruskal-Wallis H = 4.61, p = 0.4652; all plants mean ratio 0.721
+
+--- 2026-11-12 sec_rig_seg ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  0.812        +2.8%     -3.8% to   +9.7%   0.2373  ruled out above 10%
+-C     10  0.838        +6.7%     -0.8% to  +14.8%   0.0160  undecided
+Fl43   10  0.754        -6.0%    -11.7% to   +0.0%   0.0087  undecided
+Fl55   10  0.802        +1.1%    -12.2% to  +16.5%   0.7995  undecided
+Gld12  10  0.790        -0.7%     -8.6% to   +8.0%   0.8093  ruled out above 10%
+Ze96   10  0.771        -3.4%    -11.9% to   +5.8%   0.2582  undecided
+ANOVA F = 2.06, p = 0.0843; Kruskal-Wallis H = 12.95, p = 0.0239; all plants mean ratio 0.794
+
+--- 2026-11-06 sec_helios_seg ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  1.063        -0.2%     -6.3% to   +6.2%   0.9103  ruled out above 10%
+-C     10  1.038        -3.0%     -7.1% to   +1.3%   0.0527  ruled out above 10%
+Fl43   10  1.071        +0.8%     -3.3% to   +4.9%   0.5958  ruled out above 10%
+Fl55   10  1.106        +4.6%     -6.9% to  +17.7%   0.2289  undecided
+Gld12  10  1.049        -1.7%     -5.6% to   +2.3%   0.2200  ruled out above 10%
+Ze96   10  1.062        -0.3%     -4.8% to   +4.5%   0.8571  ruled out above 10%
+ANOVA F = 1.34, p = 0.2607; Kruskal-Wallis H = 5.58, p = 0.3493; all plants mean ratio 1.065
+
+--- 2026-11-12 sec_helios_seg ---
+group  n  mean_ratio  vs_other5   99.17% range        Welch p  verdict
++C     10  1.036        -0.2%     -2.3% to   +1.9%   0.7852  ruled out above 10%
+-C     10  1.012        -3.0%     -5.8% to   -0.1%   0.0065  disagree
+Fl43   10  1.053        +1.8%     -1.3% to   +5.0%   0.1072  ruled out above 10%
+Fl55   10  1.046        +0.9%     -6.7% to   +9.2%   0.7012  ruled out above 10%
+Gld12  10  1.038        -0.0%     -2.2% to   +2.2%   0.9558  ruled out above 10%
+Ze96   10  1.043        +0.6%     -1.4% to   +2.7%   0.4197  ruled out above 10%
+ANOVA F = 1.46, p = 0.2169; Kruskal-Wallis H = 9.85, p = 0.0796; all plants mean ratio 1.038
+
+check: max |camera + rig_seg + helios_seg - y| = 3.33e-16
+
+================ SECONDARY: pairwise gap, (rig ratio of group means) / (Helios ratio of group means) ================
+
+2026-11-06:
+  +C   /-C   : Helios 1.43  rig 1.52  rig/Helios 1.059 (0.974 to 1.143)
+  +C   /Fl43 : Helios 1.93  rig 2.43  rig/Helios 1.260 (1.143 to 1.392)  range excludes 1
+  +C   /Fl55 : Helios 1.97  rig 2.47  rig/Helios 1.253 (1.130 to 1.389)  range excludes 1
+  +C   /Gld12: Helios 1.08  rig 1.16  rig/Helios 1.071 (0.980 to 1.175)
+  +C   /Ze96 : Helios 1.34  rig 1.41  rig/Helios 1.055 (0.962 to 1.157)
+  -C   /Fl43 : Helios 1.35  rig 1.60  rig/Helios 1.189 (1.104 to 1.296)  range excludes 1
+  -C   /Fl55 : Helios 1.38  rig 1.63  rig/Helios 1.183 (1.088 to 1.297)  range excludes 1
+  -C   /Gld12: Helios 0.75  rig 0.76  rig/Helios 1.010 (0.950 to 1.093)
+  -C   /Ze96 : Helios 0.93  rig 0.93  rig/Helios 0.995 (0.929 to 1.077)
+  Fl43 /Fl55 : Helios 1.02  rig 1.02  rig/Helios 0.995 (0.892 to 1.104)
+  Fl43 /Gld12: Helios 0.56  rig 0.48  rig/Helios 0.850 (0.775 to 0.931)  range excludes 1
+  Fl43 /Ze96 : Helios 0.69  rig 0.58  rig/Helios 0.837 (0.761 to 0.917)  range excludes 1
+  Fl55 /Gld12: Helios 0.55  rig 0.47  rig/Helios 0.854 (0.775 to 0.944)  range excludes 1
+  Fl55 /Ze96 : Helios 0.68  rig 0.57  rig/Helios 0.841 (0.762 to 0.933)  range excludes 1
+  Gld12/Ze96 : Helios 1.24  rig 1.22  rig/Helios 0.985 (0.903 to 1.071)
+  pairs whose range excludes 1: 8 of 15
+  group mean area, mm2 (Helios / rig geometric mean of before and after):
+    +C       205.6 /   166.7
+    -C       143.6 /   109.9
+    Fl43     106.4 /    68.5
+    Fl55     104.1 /    67.4
+    Gld12    190.3 /   144.2
+    Ze96     153.6 /   118.1
+
+2026-11-12:
+  +C   /-C   : Helios 1.75  rig 1.70  rig/Helios 0.972 (0.912 to 1.041)
+  +C   /Fl43 : Helios 2.37  rig 2.77  rig/Helios 1.173 (1.114 to 1.238)  range excludes 1
+  +C   /Fl55 : Helios 2.24  rig 2.47  rig/Helios 1.104 (1.056 to 1.163)  range excludes 1
+  +C   /Gld12: Helios 1.12  rig 1.18  rig/Helios 1.053 (1.005 to 1.104)  range excludes 1
+  +C   /Ze96 : Helios 1.43  rig 1.50  rig/Helios 1.048 (0.998 to 1.116)
+  -C   /Fl43 : Helios 1.35  rig 1.63  rig/Helios 1.207 (1.117 to 1.297)  range excludes 1
+  -C   /Fl55 : Helios 1.28  rig 1.45  rig/Helios 1.136 (1.056 to 1.224)  range excludes 1
+  -C   /Gld12: Helios 0.64  rig 0.69  rig/Helios 1.083 (1.007 to 1.160)  range excludes 1
+  -C   /Ze96 : Helios 0.82  rig 0.88  rig/Helios 1.078 (1.000 to 1.168)  range excludes 1
+  Fl43 /Fl55 : Helios 0.95  rig 0.89  rig/Helios 0.942 (0.888 to 1.001)
+  Fl43 /Gld12: Helios 0.47  rig 0.43  rig/Helios 0.898 (0.847 to 0.951)  range excludes 1
+  Fl43 /Ze96 : Helios 0.61  rig 0.54  rig/Helios 0.894 (0.840 to 0.960)  range excludes 1
+  Fl55 /Gld12: Helios 0.50  rig 0.48  rig/Helios 0.953 (0.902 to 1.003)
+  Fl55 /Ze96 : Helios 0.64  rig 0.61  rig/Helios 0.949 (0.895 to 1.013)
+  Gld12/Ze96 : Helios 1.28  rig 1.27  rig/Helios 0.995 (0.942 to 1.064)
+  pairs whose range excludes 1: 9 of 15
+  group mean area, mm2 (Helios / rig geometric mean of before and after):
+    +C       394.4 /   297.4
+    -C       224.9 /   174.5
+    Fl43     166.7 /   107.2
+    Fl55     176.4 /   120.4
+    Gld12    351.4 /   251.7
+    Ze96     275.1 /   197.9

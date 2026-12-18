@@ -1,0 +1,28 @@
+plants: 56; ROI kinds: ['composite']
+fill check: mask_rois.fill vs harness raster, largest difference 5 px
+reproduction: grown cell-rule px (unclipped) differs from log 61 results_60 grown_px for 0 of 56 []
+outline px vs results_60 hand_px: largest difference 1 px
+plant-methods whose cell-rule px reach outside the crop window: 0 of 112
+plants the hybrid changed (window px): 56 of 56
+
+method | pooled IoU | median IoU | mean IoU | median r (p10 to p90) | mean err px | mean |err| px | mean err mm2 | mean |err| mm2 | median err %
+grown | 0.744 | 0.751 | 0.729 | 0.774 (0.597 to 0.852) | -1386 | 1386 | -56.55 | 56.55 | -22.6
+hybrid | 0.880 | 0.881 | 0.871 | 0.940 (0.855 to 0.996) | -393 | 415 | -16.02 | 16.96 | -6.0
+
+group | n | method | median r | mean r | pooled IoU | d vs other five | 99.17% range | Welch p | verdict | log 61 grown (60)
++C | 9 | grown | 0.819 | 0.808 | 0.793 | +10.8% | +1.7% to +20.6% | 0.0020 | bias detected | +10.5%
+-C | 9 | grown | 0.843 | 0.853 | 0.829 | +17.9% | +5.3% to +31.9% | 0.0005 | bias detected | +16.3%
+Fl43 | 10 | grown | 0.627 | 0.643 | 0.632 | -16.3% | -26.1% to -5.3% | 0.0005 | bias detected | -16.4%
+Fl55 | 10 | grown | 0.765 | 0.711 | 0.704 | -5.8% | -19.7% to +10.5% | 0.2634 | undecided | -6.0%
+Gld12 | 8 | grown | 0.758 | 0.726 | 0.705 | -3.1% | -18.1% to +14.6% | 0.5509 | undecided | -2.6%
+Ze96 | 10 | grown | 0.801 | 0.758 | 0.760 | +2.0% | -11.3% to +17.3% | 0.6706 | undecided | +1.7%
+grown: ANOVA on ln r F = 7.13, p = 0.0000; spread of group median r 0.217 (-C highest, Fl43 lowest); -C / Fl43 gap 1.338 (1.227 to 1.448)
++C | 9 | hybrid | 0.966 | 0.961 | 0.902 | +4.1% | +0.4% to +7.9% | 0.0038 | bias detected | +10.5%
+-C | 9 | hybrid | 0.992 | 0.986 | 0.901 | +7.3% | +1.2% to +13.7% | 0.0024 | bias detected | +16.3%
+Fl43 | 10 | hybrid | 0.908 | 0.904 | 0.846 | -3.6% | -11.7% to +5.1% | 0.2009 | undecided | -16.4%
+Fl55 | 10 | hybrid | 0.937 | 0.910 | 0.855 | -2.8% | -10.2% to +5.3% | 0.2893 | undecided | -6.0%
+Gld12 | 8 | hybrid | 0.915 | 0.899 | 0.865 | -4.0% | -11.6% to +4.3% | 0.1378 | undecided | -2.6%
+Ze96 | 10 | hybrid | 0.939 | 0.928 | 0.889 | -0.3% | -5.0% to +4.7% | 0.8810 | ruled out above 10% | +1.7%
+hybrid: ANOVA on ln r F = 3.68, p = 0.0065; spread of group median r 0.084 (-C highest, Fl43 lowest); -C / Fl43 gap 1.099 (1.043 to 1.156)
+log 61 grown, 60 plants: -C / Fl43 gap 1.33 (1.22 to 1.44); log 64.11 grow on these 56: 1.34
+plants with hybrid IoU below 0.5 (outline px): []

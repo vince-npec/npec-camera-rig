@@ -1,0 +1,11 @@
+# day tray : sheet_no=group[/bg][/over][/note] ; living plants only ; g=gray-green G=green r=grass ; mat/soil/bare ; o=over_walls ; d=dead ; unlisted = none
+2026-12-11 8 : 2=g/mat/o 5=G/mat/o 7=G/mat 8=G/mat/o/small mixed brown 10=G/mat/small dark 13=g/mat 15=G/mat/o 16=G/bare/o/thin stems on tray edge, doubt 18=G/mat
+2026-12-11 9 : 1=G/mat/o 3=G/mat/o 8=G/mat/o/thin reddish stems 11=G/mat/o/dark leaves 16=G/mat/o/dark leaves 19=G/mat/o
+2026-12-11 11 : 3=r/mat/o/blades from centre 5=r/mat/o/one blade 12=r/mat/o 18=r/mat/o
+2026-12-11 12 : 1=G/mat/o 3=G/mat/dark leaves 8=g/mat/o 11=g/mat/o/doubt: partly yellow, gray-green leaves 16=G/mat/o/dark leaves 19=G/mat/o
+2026-12-04 8 : 2=g/soil/o 5=G/soil 7=G/soil/mixed bright and grey leaves 8=g/soil/o 10=g/soil/doubt: small, grey-green or green 13=g/soil/o 15=G/soil 16=G/soil/o/thin stemmed 18=g/soil/o/doubt
+2026-12-04 9 : 1=G/soil/small 3=G/soil/o 8=G/soil/o 11=G/soil/o/dark leaves 16=G/soil/o/dark leaves 19=G/soil
+2026-12-04 11 : 3=r/soil/o 5=r/soil/o 16=r/soil/o 18=r/soil/o
+2026-12-04 12 : 1=G/soil 3=G/soil/o 8=g/soil/o 11=G/soil/o/doubt: grey-green, small 16=G/soil/o/dark leaves 19=G/soil
+2026-12-04 25 : 1=G/soil/small 3=G/soil/small 4=G/soil/small 6=G/soil/small 9=G/soil/small 11=G/soil/small 12=G/soil/small 14=G/soil/small 17=G/soil/small 19=G/soil/small
+2026-12-04 51 : 1=G/soil/small 3=G/soil/small 4=G/soil/small 6=G/soil 9=G/soil/small 11=G/soil/small 12=G/soil 13=G/soil 14=G/soil/small 15=G/soil 16=G/soil/small 17=G/soil/small 18=G/soil 19=G/soil/small

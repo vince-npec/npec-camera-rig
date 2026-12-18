@@ -11,7 +11,7 @@ from PIL import Image
 
 from npec_rig import captures, database, health, lens as lens_model, photo_size, settings, validation
 from npec_rig.calibration_store import load_current_calibration
-from npec_rig.camera import CameraManager
+from npec_rig.camera import CameraManager, live_view_problem
 from npec_rig.routes.shared import templates
 
 router = APIRouter()
@@ -142,6 +142,10 @@ def _page_context() -> dict:
         "saved": settings.photo_quality(),
         "tab_colour": settings.tab_colour(),
         "lens_in_use": lens_model.in_use(),
+        "live_view_problem": live_view_problem(),
+        "lens_models": (lens_models := lens_model.installed_models()),
+        "lens_models_json": [{"id": m.id, "measured_at": m.measured_at, "fit_rms_px": m.fit_rms_px,
+                              "held_out_rms_px": m.held_out_rms_px} for m in lens_models],
         "tab_colours": [{"name": n, "light": light, "dark": dark} for n, (light, dark) in settings.TAB_COLOURS.items()],
         "changes": database.photo_quality_changes(),
         "presets": photo_size.PRESETS,

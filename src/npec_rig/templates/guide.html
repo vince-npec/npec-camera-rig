@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title_suffix %} — Operator guide{% endblock %}
+{% block breadcrumb %}<h1>{{ title }}</h1>{% endblock %}
+
+{#- The operator guide (#140), rendered from docs/operator-guide.md by routes/guide.py. Each
+    About page opens it in a new tab at its own section (/guide#<heading id>), so the page it came
+    from keeps its place. The section opened is marked with a bar and the words "From About". -#}
+{% block head_extra %}
+<style>
+  .operator-guide { max-width: 75ch; line-height: 1.55; }
+  .operator-guide h2 { font-size: 1.3rem; margin: 40px 0 12px; padding-top: 4px; scroll-margin-top: 16px; }
+  .operator-guide h2:first-of-type { margin-top: 16px; }
+  .operator-guide h2:target { box-shadow: inset 6px 0 0 var(--accent); padding-left: 16px; }
+  .operator-guide h2:target::after { content: "From About"; display: block; font-size: 0.85rem; font-weight: 400; color: var(--fg-2); }
+  .operator-guide p, .operator-guide li { color: var(--fg); }
+  .operator-guide p { margin: 0 0 12px; }
+  .operator-guide ul, .operator-guide ol { margin: 0 0 12px; padding-left: 1.5em; }
+  .operator-guide li { margin: 0 0 8px; }
+  .operator-guide li > ul, .operator-guide li > ol, .operator-guide li > p { margin-top: 8px; }
+  .operator-guide code { overflow-wrap: anywhere; }
+</style>
+{% endblock %}
+
+{% block content %}
+{%- if html is none %}
+<p class="lead">The operator guide cannot be shown: {{ reason }}</p>
+{%- else %}
+<article class="operator-guide">
+  <p class="lead">From <code>docs/operator-guide.md</code> on this rig.</p>
+  {{ html | safe }}
+</article>
+{%- endif %}
+{% endblock %}

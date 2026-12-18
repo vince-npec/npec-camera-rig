@@ -1,0 +1,52 @@
+captures processed (6 Nov): 45; seconds per photo median 54.8, peak GPU MiB 5204
+2a (log 64.2 design), skip none: tray | method | n before | n after | median before px | median after px | step | within +-3%
+4 | grown | 17 | 14 | 49581 | 38390 | -22.6% | no (tray not found in 0 before, 0 after)
+4 | hybrid | 17 | 14 | 49581 | 45825 | -7.6% | no (tray not found in 0 before, 0 after)
+5 | grown | 28 | 14 | 70286 | 54889 | -21.9% | no (tray not found in 0 before, 0 after)
+5 | hybrid | 28 | 14 | 70286 | 65019 | -7.5% | no (tray not found in 0 before, 0 after)
+
+2a (log 64.2 design), skip ['visit', 'light changing']: tray | method | n before | n after | median before px | median after px | step | within +-3%
+4 | grown | 3 | 14 | 48987 | 38390 | -21.6% | no (tray not found in 0 before, 0 after)
+4 | hybrid | 3 | 14 | 48987 | 45825 | -6.5% | no (tray not found in 0 before, 0 after)
+5 | grown | 3 | 14 | 68344 | 54889 | -19.7% | no (tray not found in 0 before, 0 after)
+5 | hybrid | 3 | 14 | 68344 | 65019 | -4.9% | no (tray not found in 0 before, 0 after)
+log 64.2 harness grow: tray 4 -22.6%, tray 5 -21.9%
+
+2b photos used 42; timeline photos in the windows not processed: []
+2b (log 36.2 rule): tray | method | cells | median change (range) | pooled | photo spread before | 2 x spread | step found | log 36.2 grown: median, pooled, spread
+3 | grown | 19 (before photos 1 to 5) | -15.3% (-46.7 to +2.7) | -14.8% | 3.6% | 7.2% | yes | -15.4%, -14.8%, 3.6%
+3 | hybrid | 19 (before photos 1 to 5) | -1.3% (-30.8 to +11.4) | -0.2% | 3.6% | 7.2% | no (not found) | -15.4%, -14.8%, 3.6%
+6 | grown | 19 (before photos 6 to 13) | -34.1% (-74.1 to -16.8) | -32.8% | 3.4% | 6.8% | yes | -34.1%, -32.8%, 4.6%
+6 | hybrid | 19 (before photos 6 to 13) | -20.8% (-58.7 to -3.5) | -19.5% | 3.4% | 6.8% | yes | -34.1%, -32.8%, 4.6%
+4 | grown | 19 (before photos 16 to 19) | -23.3% (-43.6 to -7.8) | -22.7% | 2.6% | 5.2% | yes | -24.0%, -22.7%, 2.2%
+4 | hybrid | 19 (before photos 16 to 19) | -6.4% (-26.3 to +5.6) | -7.5% | 2.6% | 5.2% | yes | -24.0%, -22.7%, 2.2%
+5 | grown | 19 (before photos 24 to 28) | -20.7% (-45.5 to +3.5) | -21.9% | 3.1% | 6.2% | yes | -20.7%, -22.3%, 3.2%
+5 | hybrid | 19 (before photos 24 to 28) | -8.0% (-32.2 to +20.7) | -7.6% | 3.1% | 6.2% | yes | -20.7%, -22.3%, 3.2%
+
+soil: 55 photo-trays with all 19 plant cells bare; rule said blue on 0, pixels added 0, cell-rule px hybrid minus grown 0; not 'not blue, 0 px': []
+soil photo-trays per tray: {3: 2, 4: 18, 5: 28, 6: 7}
+partly matted photo-trays (time, tray, rule blue, bare cells, px added to bare cells, px added in tray):
+  ('083253_635847', 3, False, 17, 0, 0)
+  ('083453_644588', 3, False, 13, 0, 0)
+  ('083553_639434', 3, True, 10, 409, 3478)
+  ('083653_636821', 3, True, 1, 0, 7631)
+  ('083753_636209', 6, False, 18, 0, 0)
+  ('083853_636141', 6, False, 18, 0, 0)
+  ('083953_637855', 6, False, 18, 0, 0)
+  ('084053_640849', 6, False, 18, 0, 0)
+  ('084153_635762', 6, False, 15, 0, 0)
+  ('084253_640163', 6, False, 11, 0, 0)
+  ('084353_634240', 6, True, 5, 0, 0)
+  ('084453_634191', 6, True, 3, 0, 7983)
+  ('084553_634794', 6, True, 1, 0, 7804)
+  ('084653_601220', 6, True, 6, 0, 6395)
+  ('084853_641086', 4, False, 16, 0, 0)
+  ('084953_594465', 4, False, 14, 0, 0)
+  ('085053_639787', 4, True, 10, 0, 2009)
+  ('085153_639317', 4, True, 5, 0, 4500)
+  ('085253_635621', 4, True, 6, 377, 2700)
+  ('085553_642928', 4, True, 3, 248, 3260)
+  ('085653_634873', 4, True, 3, 23, 3299)
+  ('085853_596329', 5, False, 18, 0, 0)
+  ('085953_635694', 5, False, 17, 0, 0)
+  ('090053_644992', 5, False, 15, 0, 0)

@@ -1,0 +1,23 @@
+Tray 2694 = rig tray 7. Export AREA_MM per Position (= rig cell, checked by map_helios.py).
+cell  holds                         6 Nov mm2   12 Nov mm2   known target mm2   export/known 6 Nov, 12 Nov
+A1    tray tag (no plant)               481.6       507.4           -          
+A2    plant -C NC BC (CC)               117.4       148.0           -          
+A3    flat target 55 mm                3129.4      3098.3      3021.0          1.036, 1.026
+A4    flat target 10 mm                 104.6       104.4        98.8          1.059, 1.056
+A5    flat target 20 mm                 417.4       418.3       398.3          1.048, 1.050
+B1    plant Gld12 NC BC (CC)            193.0       278.5           -          
+B2    plant Ze96 NC BC (CC)             153.2       230.8           -          
+B3    flat target 20 mm                 415.2       414.7       398.3          1.042, 1.041
+B4    flat target 55 mm                3125.7      3200.2      3021.0          1.035, 1.059
+B5    flat target 40 mm                1682.4      1675.5      1597.9          1.053, 1.049
+C1    plant Ze96 NC BD                  218.5       238.1           -          
+C2    plant -C NC BD                    157.0       222.4           -          
+C3    flat target 20 mm                 413.2       410.9       398.3          1.038, 1.032
+C4    flat target 40 mm                1689.2      1686.8      1597.9          1.057, 1.056
+C5    flat target 10 mm                 106.8       107.0        98.8          1.081, 1.083
+D1    plant -C NH BC                    200.8       270.9           -          
+D2    flat target 20 mm                 415.9       415.6       398.3          1.044, 1.043
+D3    flat target 10 mm                 103.1       102.8        98.8          1.043, 1.040
+D4    flat target 10 mm                 107.3       107.0        98.8          1.085, 1.083
+D5    empty pot                         235.5       212.3           -          
+Sum: 6 Nov 13467, 12 Nov 13850 mm2; of which the 6 plant cells 1040 and 1389, the tag cell A1 482 and 507.

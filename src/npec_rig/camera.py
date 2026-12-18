@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import sqlite3
 import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -852,6 +853,68 @@ class LensMovedDuringLockError(RuntimeError):
 LENS_STARTUP_TIMEOUT_S = 10.0
 
 
+
+# Why the live view is not straightened while a lens model is in use, or None (#599). Logged once
+# per reason, not once per frame.
+_live_view_problem: str | None = None
+
+
+def live_view_problem() -> str | None:
+    """Why the live view is shown as taken although a lens model is in use, or None."""
+    return _live_view_problem
+
+
+def _lens_model():
+    """The lens model in use, or None; None too if the setting cannot be read."""
+    from npec_rig import lens
+
+    try:
+        return lens.current_model()
+    except (sqlite3.Error, OSError):
+        logger.exception("lens setting not read")
+        return None
+
+
+def _straightened_view(frame: np.ndarray) -> np.ndarray:
+    """A live frame for a person to look at (#599): straightened, at its own frame size, when a
+    lens model is in use, so every live-view page keeps the size it is drawn for; as the camera
+    gave it with a standard lens. A model that does not fit the frame leaves it as given, and
+    the Setup page says why, rather than stopping the live view."""
+    global _live_view_problem
+    from npec_rig import lens
+
+    model = _lens_model()
+    if model is None:
+        _live_view_problem = None
+        return frame
+    try:
+        view = lens.straighten(model, frame, fit=(frame.shape[1], frame.shape[0]))
+    except lens.LensModelError as error:
+        if str(error) != _live_view_problem:
+            logger.warning("live view not straightened: %s", error)
+        _live_view_problem = str(error)
+        return frame
+    _live_view_problem = None
+    return view
+
+
+def _raw_roi_centre(frame: np.ndarray, x: int, y: int) -> tuple[int, int]:
+    """The focus box is placed on the live view, straightened when a lens model is in use; the
+    point of the raw frame under it, where focus is judged at the camera's own sharpness."""
+    from npec_rig import lens
+
+    model = _lens_model()
+    if model is None:
+        return x, y
+    try:
+        (rx, ry), = lens.view_to_photo(model, [(x, y)], frame.shape[1], frame.shape[0], fit=(frame.shape[1], frame.shape[0]))
+    except lens.LensModelError:
+        return x, y
+    if not (np.isfinite(rx) and np.isfinite(ry)):
+        return x, y
+    return int(round(rx)), int(round(ry))
+
+
 class CameraManager:
     """Singleton owning the active camera backend. Serializes hardware access."""
 
@@ -1020,7 +1083,8 @@ class CameraManager:
 
     def snapshot_jpeg(self) -> bytes:
         with self._call_lock:
-            return array_to_jpeg(self._backend.capture_array())
+            frame = self._backend.capture_array()
+        return array_to_jpeg(_straightened_view(frame))
 
     @contextmanager
     def _stream_call_lock(self, name: str) -> Iterator[None]:
@@ -1037,7 +1101,8 @@ class CameraManager:
     def preview_jpeg(self) -> bytes:
         """Raises CameraBusyError if _call_lock isn't free within STREAM_LOCK_TIMEOUT."""
         with self._stream_call_lock("preview_jpeg"):
-            return array_to_jpeg(self._backend.capture_preview_array())
+            frame = self._backend.capture_preview_array()
+        return array_to_jpeg(_straightened_view(frame))
 
     def capture_array(self) -> np.ndarray:
         """Raw main-stream frame, for callers that need pixels rather than a JPEG (e.g. the live
@@ -1045,6 +1110,14 @@ class CameraManager:
         `detect_tags` to find corner tags at all, confirmed on real hardware)."""
         with self._call_lock:
             return self._backend.capture_array()
+
+    def live_view_array(self) -> np.ndarray:
+        """The main-stream frame as a person sees it on the live view: straightened when a lens
+        model is in use (#599). Tags are counted in `capture_array`, the raw frame, as in the
+        raw photo they lead to."""
+        with self._call_lock:
+            frame = self._backend.capture_array()
+        return _straightened_view(frame)
 
     def capture_preview_array(self) -> np.ndarray:
         """Raw lores frame, for callers that need pixels rather than a JPEG."""
@@ -1215,14 +1288,16 @@ class CameraManager:
     def focus_score(self) -> float:
         with self._call_lock:
             frame = self._backend.capture_array()
-        crop = crop_roi(frame, self._roi["x"], self._roi["y"], self._roi["size"])
+        x, y = _raw_roi_centre(frame, self._roi["x"], self._roi["y"])
+        crop = crop_roi(frame, x, y, self._roi["size"])
         return laplacian_variance(to_grayscale(crop))
 
     def roi_crop_jpeg(self) -> bytes:
         """Raises CameraBusyError if _call_lock isn't free within STREAM_LOCK_TIMEOUT."""
         with self._stream_call_lock("roi_crop_jpeg"):
             frame = self._backend.capture_array()
-        crop = crop_roi(frame, self._roi["x"], self._roi["y"], self._roi["size"])
+        x, y = _raw_roi_centre(frame, self._roi["x"], self._roi["y"])
+        crop = crop_roi(frame, x, y, self._roi["size"])
         if self._peaking_enabled:
             crop = peaking_overlay(crop)
         return array_to_jpeg(crop)

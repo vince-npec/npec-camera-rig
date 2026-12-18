@@ -12,6 +12,9 @@ be trusted depends on the setup, so every setup is checked with printed targets 
 before plant data counts. This page explains the three steps, when to repeat them, and what the
 uncertainty column in the exported data means.
 
+On the rig this guide is the page `/guide`, and every About page ends with a link to its own
+section.
+
 ## The three steps
 
 1. **Focus, then lock focus.** On *Setup / Focus & Square*, set the focus for your setup with the

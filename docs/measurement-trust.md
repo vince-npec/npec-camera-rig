@@ -524,6 +524,19 @@ metrology log backs it.
   the shortfall varies 6% to 14% from plant to plant. So a group's own growth over time, and the
   ranking of groups, can be read from the rig; exact ratios between treatments cannot. One day, on
   blue mats, one person's outlines; later growth stages and the cause are not tested.
+  Against Helios the rig disagrees by group the same way (*added 2026-12-11*, metrology log 63.2, a
+  development check): on 6 and 12 Nov, the same 60 plants, rig ÷ Helios read Fl43 12% low against the
+  other groups (99.17% range −22% to −2%) and +C 7% high on 12 Nov, with -C and Fl55 pointing the
+  same ways as on the outlines; leaf movement between the photos is the same in every group. The
+  researcher's Helios mask itself varies little by group against the same rule on both cameras
+  (−3.0% to +4.6%; one group-date, -C on 12 Nov, beyond chance), and Helios against the rig-photo outlines shows no group with a verdict, so the
+  disagreement fits the rig's group bias above; Helios's own group bias is not yet tested on Helios
+  pictures.
+  *Added 2026-12-16, metrology log 64, development checks:* a pixel forest trained on human-checked
+  outlines read the 60 plants of exp 18 with a worst group pair (ratio of the two groups' mean r, method
+  area ÷ outline area per plant) of 1.051, against 1.184 for grow from leaf cores. Its outlines were corrected SAM 3 drafts, and
+  against outlines drawn from scratch the size trend reverses (64.14), so this does not show the
+  forest has less group bias. No method is yet adopted and the rig's bands are unchanged.
 - **Colour drift.** With nothing moved, the camera's white balance gains drifted 0.8% to 0.9% in 30
   minutes (15.3d). What that does to green area is not measured.
 - **One photo against the next, over a long run** (*added 2026-11-09*, metrology log 16.9, a

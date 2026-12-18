@@ -143,11 +143,13 @@
 {%- endmacro %}
 {#- About pages: one per page or wizard step, opened by its About button and closed by Close or
     Escape (ui.bindAbout). Three parts, always: what to do (numbered steps), every control
-    explained, and why it matters. controls is a list of (name, explanation) pairs. -#}
+    explained, and why it matters. controls is a list of (name, explanation) pairs. guide is the
+    id of this page's section in the operator guide (a heading's id on /guide, #140): the page
+    then ends with a link to it, opened in a new tab so this page keeps its place. -#}
 {% macro about_button(page_id, label="About this step") -%}
 <button type="button" class="btn hit help-btn" data-about="{{ page_id }}" aria-label="{{ label }}">{{ icon("help") }}<span class="lbl">{{ label }}</span></button>
 {%- endmacro %}
-{% macro about_page(id, title, todo, controls, why) -%}
+{% macro about_page(id, title, todo, controls, why, guide=none) -%}
 <template id="{{ id }}" data-title="{{ title }}">
   <div class="help-page">
     <h2>What to do</h2>
@@ -156,6 +158,9 @@
     <dl>{% for name, text in controls %}<dt>{{ name }}</dt><dd>{{ ui_names(text) }}</dd>{% endfor %}</dl>
     <h2>Why it matters</h2>
     <p>{{ ui_names(why) }}</p>
+    {%- if guide %}
+    <div class="row">{{ link_button("Read more in the operator guide", "/guide#" ~ guide, icon_name="help", new_tab=true) }}</div>
+    {%- endif %}
   </div>
 </template>
 {%- endmacro %}

@@ -1,0 +1,113 @@
+{
+ "method": "hybrid",
+ "photos": [
+  25083,
+  26523,
+  27963,
+  29403,
+  30844
+ ],
+ "python": "/home/txoof/temp.nobackup/npec-406-nn/env-sam/bin/python",
+ "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+ "cv2_threads": 16,
+ "omp": null,
+ "gpu": true,
+ "torch_threads": 8,
+ "gpu_name": "NVIDIA GeForce RTX 2060 SUPER",
+ "prompt": "plant",
+ "score": 0.3,
+ "mask_t": 0.5,
+ "margin": 40,
+ "load_s": 14.39,
+ "warmup": {
+  "capture_id": 25083,
+  "taken_at": "2026-11-07T10:00:53.643622+00:00",
+  "trays": 12,
+  "plant_cells": 228,
+  "total_s": 162.058,
+  "decode_s": 0.377,
+  "geometry_s": 0.002,
+  "mask_s": 161.44,
+  "cells_s": 0.238,
+  "mask_px": 2113655,
+  "plant_mm2": 86224.7
+ },
+ "rows": [
+  {
+   "capture_id": 25083,
+   "taken_at": "2026-11-07T10:00:53.643622+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 162.049,
+   "decode_s": 0.296,
+   "geometry_s": 0.002,
+   "mask_s": 161.498,
+   "cells_s": 0.254,
+   "mask_px": 2113655,
+   "plant_mm2": 86224.7
+  },
+  {
+   "capture_id": 26523,
+   "taken_at": "2026-11-08T10:00:53.611364+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 161.948,
+   "decode_s": 0.289,
+   "geometry_s": 0.002,
+   "mask_s": 161.422,
+   "cells_s": 0.235,
+   "mask_px": 2131513,
+   "plant_mm2": 86953.5
+  },
+  {
+   "capture_id": 27963,
+   "taken_at": "2026-11-09T10:00:53.617186+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 161.951,
+   "decode_s": 0.294,
+   "geometry_s": 0.002,
+   "mask_s": 161.423,
+   "cells_s": 0.231,
+   "mask_px": 2214071,
+   "plant_mm2": 89817.0
+  },
+  {
+   "capture_id": 29403,
+   "taken_at": "2026-11-10T10:00:53.630007+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 162.154,
+   "decode_s": 0.304,
+   "geometry_s": 0.003,
+   "mask_s": 161.596,
+   "cells_s": 0.251,
+   "mask_px": 2246306,
+   "plant_mm2": 91147.1
+  },
+  {
+   "capture_id": 30844,
+   "taken_at": "2026-11-11T10:00:53.623563+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 162.2,
+   "decode_s": 0.294,
+   "geometry_s": 0.002,
+   "mask_s": 161.646,
+   "cells_s": 0.257,
+   "mask_px": 2277223,
+   "plant_mm2": 92408.9
+  }
+ ],
+ "median_s": 162.05,
+ "min_s": 161.95,
+ "max_s": 162.2,
+ "median_s_per_cell": 0.7107,
+ "step_median_s": {
+  "decode_s": 0.294,
+  "geometry_s": 0.002,
+  "mask_s": 161.498,
+  "cells_s": 0.251
+ },
+ "peak_gpu_mib": 5199
+}

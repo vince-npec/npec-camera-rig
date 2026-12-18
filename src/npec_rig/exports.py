@@ -37,6 +37,7 @@ import io
 import json
 import logging
 import re
+import socket
 import sqlite3
 import tempfile
 import textwrap
@@ -602,6 +603,7 @@ def _part_zero(
     which is held in memory on the rigs. While it is made, `export_with_parts` says how far it is."""
     experiment = database.get_experiment(export["experiment_id"])
     until = export["started_at"]
+    rig = socket.gethostname()  # once per export, the rig that builds it (#472)
     pipe = _Pipe()
     sums: list[str] = []
     names: set[str] = set()
@@ -620,19 +622,19 @@ def _part_zero(
             whole("experiment.json", json.dumps(experiment, indent=2).encode())
             with zf.open(f"{top}/captures.csv", "w", force_zip64=True) as raw:
                 listing = _Hashed(raw)
-                columns = ["file"] + (list(captures[0]) if captures else ["id", "taken_at", "purpose"])
+                columns = ["rig", "file"] + (list(captures[0]) if captures else ["id", "taken_at", "purpose"])
                 writer = csv.DictWriter(_Lines(listing), fieldnames=columns, lineterminator="\n")
                 writer.writeheader()
                 for row in captures:
                     if stop.is_set():
                         raise _Stopped
                     relative = _stills_relative(row["path"], experiment["folder"])
-                    writer.writerow({"file": f"stills/{relative}.jpg", **row})
+                    writer.writerow({"rig": rig, "file": f"stills/{relative}.jpg", **row})
                     if len(pipe.chunks) > 4:
                         yield pipe.take()
             sums.append(f"{listing.digest.hexdigest()}  captures.csv\n")
             names.add("captures.csv")
-            whole("time-in-table-location.csv", _time_in_table_location_csv(experiment["id"], until))
+            whole("time-in-table-location.csv", _time_in_table_location_csv(experiment["id"], until, rig))
             yield pipe.take()
             experiments_root().mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryFile(dir=experiments_root()) as waiting:
@@ -657,8 +659,8 @@ def _part_zero(
                             if readings is None:
                                 not_read += 1
                                 continue
-                            tray_writer.writerows(_tray_rows(row, readings, experiment["folder"]))
-                            cell_writer.writerows(_cell_rows(row, readings, experiment["folder"]))
+                            tray_writer.writerows(_tray_rows(row, readings, experiment["folder"], rig))
+                            cell_writer.writerows(_cell_rows(row, readings, experiment["folder"], rig))
                             if pipe.chunks:
                                 yield pipe.take()
                     finally:
@@ -682,7 +684,7 @@ def _part_zero(
             whole("datapackage.json", _data_package(_fields(), names))
         held = names | ({"stills/"} if export["photos"] else set())
         parts = 1 + len(photo_parts)
-        whole("README.txt", _readme(experiment, len(captures), missing, until, held, parts, not_read).encode())
+        whole("README.txt", _readme(experiment, len(captures), missing, until, held, parts, not_read, rig=rig).encode())
         zf.writestr(f"{top}/MANIFEST-part00.sha256", "".join(sums))
     yield pipe.take()
 
@@ -760,14 +762,14 @@ def _stills_relative(path: str, folder: str) -> str:
     return path.removeprefix(f"experiments/{folder}/stills/")
 
 
-def _time_in_table_location_csv(experiment_id: int, until: str) -> bytes:
+def _time_in_table_location_csv(experiment_id: int, until: str, rig: str) -> bytes:
     """One line per tray: its hours in each table location (`dwell.hours_per_location`, #332) in
     the photos up to `until`, to 0.01 h."""
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(["tray", *(f"{location}_h" for location in dwell.LOCATIONS)])
+    writer.writerow(["rig", "tray", *(f"{location}_h" for location in dwell.LOCATIONS)])
     for tray_id, hours in dwell.hours_per_location(experiment_id, until).items():
-        writer.writerow([tray_id, *(f"{hours[location]:.2f}" for location in dwell.LOCATIONS)])
+        writer.writerow([rig, tray_id, *(f"{hours[location]:.2f}" for location in dwell.LOCATIONS)])
     return buffer.getvalue().encode()
 
 
@@ -783,7 +785,7 @@ WARNINGS_SEP = " | "
 # methods side by side, named as in the Gallery (Aaron, 2026-11-11, #363), how each number was
 # made only at the end.
 TRAY_READING_COLUMNS = [
-    "file", "taken_at", "tray", "location", "plant_area_grow_from_leaf_cores_mm2",
+    "rig", "file", "taken_at", "tray", "location", "plant_area_grow_from_leaf_cores_mm2",
     "plant_area_fixed_green_cutoff_mm2", "not_counted", "warnings", "photo_excluded", "partly_outside", "scale_error_pct",
     "validation_slot", "no_scale_error_because", "fixed_green_cutoff_floor_mm2", "grow_from_leaf_cores_soil_level",
     "grow_from_leaf_cores_cutoff", "cells_flagged", "cells_flagged_grown_area_mm2",
@@ -795,7 +797,7 @@ def _rounded(value: float | None, digits: int) -> float | None:
     return None if value is None else round(value, digits)
 
 
-def _tray_rows(row: dict, readings: dict, folder: str) -> Iterator[dict]:
+def _tray_rows(row: dict, readings: dict, folder: str, rig: str) -> Iterator[dict]:
     """tray-readings.csv's lines for one photo read for its trays (`row`: its rig.db row,
     `readings`: its `tray_readings.capture_readings`): one per tray, with its plant area by both
     methods as stored, and the band of its validation slot, or the reason it has none (#76).
@@ -803,6 +805,7 @@ def _tray_rows(row: dict, readings: dict, folder: str) -> Iterator[dict]:
     for tray in sorted(readings["trays"], key=lambda t: (t["tray_id"] is None, t["tray_id"] or 0)):
         band = tray["uncertainty"]
         yield {
+            "rig": rig,
             "file": f"stills/{_stills_relative(row['path'], folder)}.jpg",
             "taken_at": row["taken_at"],
             "tray": "no tag" if tray["tray_id"] is None else tray["tray_id"],
@@ -831,14 +834,14 @@ GROWN_FIXED_DISAGREE = "grown and fixed areas disagree, check the cell"
 # The columns of cell-readings.csv, one line per cell of each tray per photo read (#364): the plant
 # area and status by both methods side by side (Aaron, 2026-11-11, #363).
 CELL_READING_COLUMNS = [
-    "file", "taken_at", "tray", "cell", "location", "plant_area_grow_from_leaf_cores_mm2",
+    "rig", "file", "taken_at", "tray", "cell", "location", "plant_area_grow_from_leaf_cores_mm2",
     "plant_area_fixed_green_cutoff_mm2", "status_grow_from_leaf_cores", "status_fixed_green_cutoff",
     "tray_not_counted", "tray_warnings", "photo_excluded", "names_unsure_since", "mats_since", "scale_error_pct",
     "validation_slot", "no_scale_error_because", "grown_fixed_disagree",
 ]
 
 
-def _cell_rows(row: dict, readings: dict, folder: str) -> Iterator[dict]:
+def _cell_rows(row: dict, readings: dict, folder: str, rig: str) -> Iterator[dict]:
     """cell-readings.csv's lines for one photo read for its trays (as `_tray_rows`): one per cell
     of each tray, for the researcher's own map of trays and cells to treatments (#364): the cell's
     plant area and status by both methods, no area when it has none, and its tray's location and
@@ -847,6 +850,7 @@ def _cell_rows(row: dict, readings: dict, folder: str) -> Iterator[dict]:
         band = tray["uncertainty"]
         for cell in tray["cells"]:
             yield {
+                "rig": rig,
                 "file": f"stills/{_stills_relative(row['path'], folder)}.jpg",
                 "taken_at": row["taken_at"],
                 "tray": tray["tray_id"],
@@ -889,7 +893,7 @@ def _records(captures: list[dict]) -> tuple[list[tuple[str, bytes]], list[str]]:
 
 def _readme(
     experiment: dict, photos: int, missing: list[str], until: str, held: set[str], parts: int,
-    not_read: int | None = None,
+    not_read: int | None = None, *, rig: str,
 ) -> str:
     """The README: the experiment, how to put its `parts` together, then what each file holds and
     what each CSV column means, from `export_fields.yaml`, for the files `held` only. `not_read`
@@ -910,6 +914,7 @@ def _readme(
         f"Researcher: {experiment['researcher'] or 'not recorded'}",
         f"Experiment ID: {experiment['uuid']}",
         f"Exported: {_now()}",
+        f"Exported on rig: {rig}",
         f"Photos: {photos}",
         *([f"Photos not yet read: {not_read}"] if not_read is not None else []),
         "Running periods (UTC):",

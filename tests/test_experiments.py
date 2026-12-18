@@ -626,7 +626,7 @@ def test_a_hidden_tray_gives_no_warning_and_the_export_is_unchanged() -> None:
     listed = {e["id"]: e for e in client.get("/api/experiments").json()}[experiment_id]
     assert listed["dwell_warnings"] == []
     assert export_rows() == before
-    assert before[1][:2] == ["7", "119.00"]
+    assert before[1][1:3] == ["7", "119.00"]
 
 
 def test_the_panel_stacks_every_shown_tray_on_one_timeline_and_leaves_out_hidden_ones() -> None:

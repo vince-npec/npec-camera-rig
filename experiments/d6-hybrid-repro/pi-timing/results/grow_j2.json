@@ -1,0 +1,227 @@
+{
+ "method": "grow",
+ "jobs": 2,
+ "photos": [
+  25083,
+  26523,
+  27963,
+  29403,
+  30844
+ ],
+ "python": "/home/pi/forest-timing-665/venv/bin/python",
+ "python_version": "3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]",
+ "platform": "Linux-6.18.50+rpt-rpi-2712-aarch64-with-glibc2.41",
+ "cpu_count": 4,
+ "cv2_threads": 2,
+ "omp": "2",
+ "threadpools": [
+  {
+   "user_api": "blas",
+   "internal_api": "openblas",
+   "num_threads": 1
+  },
+  {
+   "user_api": "blas",
+   "internal_api": "openblas",
+   "num_threads": 2
+  }
+ ],
+ "versions": {
+  "numpy": "2.5.5",
+  "cv2": "4.10.0",
+  "sklearn": "1.10.0",
+  "scipy": "1.18.1",
+  "PIL": "13.0.0",
+  "joblib": "1.6.0",
+  "threadpoolctl": "3.8.0"
+ },
+ "bundle": true,
+ "gpu": false,
+ "load_s": 0.0,
+ "warmup": {
+  "capture_id": 25083,
+  "taken_at": "2026-11-07T10:00:53.643622+00:00",
+  "trays": 12,
+  "plant_cells": 228,
+  "total_s": 2.824,
+  "decode_s": 0.476,
+  "geometry_s": 0.013,
+  "mask_s": 1.501,
+  "cells_s": 0.834,
+  "mask_px": 2041725,
+  "plant_mm2": 83292.6
+ },
+ "rows": [
+  {
+   "capture_id": 25083,
+   "taken_at": "2026-11-07T10:00:53.643622+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 2.794,
+   "decode_s": 0.477,
+   "geometry_s": 0.007,
+   "mask_s": 1.486,
+   "cells_s": 0.824,
+   "mask_px": 2041725,
+   "plant_mm2": 83292.6,
+   "mask_sha256": "1dadf0f8b53c1ee7804c7a1ae90e02283b28ff2ce359df74b6f7506ebb5ea00c",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "4": 47806,
+    "3": 67584,
+    "5": 65324,
+    "12": 0,
+    "1": 62622,
+    "11": 0,
+    "8": 857361,
+    "10": 538751,
+    "7": 288241,
+    "2": 54046,
+    "6": 59817,
+    "9": 0
+   }
+  },
+  {
+   "capture_id": 26523,
+   "taken_at": "2026-11-08T10:00:53.611364+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 2.839,
+   "decode_s": 0.497,
+   "geometry_s": 0.007,
+   "mask_s": 1.512,
+   "cells_s": 0.823,
+   "mask_px": 2052015,
+   "plant_mm2": 83713.8,
+   "mask_sha256": "9ba4212cfc78fd3e11e5225d698af2f14c56d047bde5696dcd96ed6e4efdc882",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "5": 66893,
+    "1": 65828,
+    "12": 0,
+    "8": 857048,
+    "3": 68760,
+    "11": 0,
+    "4": 50717,
+    "10": 537344,
+    "7": 288093,
+    "6": 62084,
+    "2": 55147,
+    "9": 24
+   }
+  },
+  {
+   "capture_id": 27963,
+   "taken_at": "2026-11-09T10:00:53.617186+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 2.797,
+   "decode_s": 0.504,
+   "geometry_s": 0.007,
+   "mask_s": 1.468,
+   "cells_s": 0.819,
+   "mask_px": 2128888,
+   "plant_mm2": 86347.7,
+   "mask_sha256": "8213ff24c8a24befdd438007920c8f8c6370e1d3dbfcf072a1a17bcd6ca254df",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "1": 65448,
+    "7": 304747,
+    "8": 882509,
+    "6": 63798,
+    "10": 541376,
+    "2": 62486,
+    "11": 0,
+    "4": 61301,
+    "3": 71816,
+    "5": 75355,
+    "12": 0,
+    "9": 0
+   }
+  },
+  {
+   "capture_id": 29403,
+   "taken_at": "2026-11-10T10:00:53.630007+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 2.848,
+   "decode_s": 0.506,
+   "geometry_s": 0.007,
+   "mask_s": 1.488,
+   "cells_s": 0.847,
+   "mask_px": 2155552,
+   "plant_mm2": 87442.7,
+   "mask_sha256": "58129d0a4ba679c28df413e5fc262f6cc58fcf35f9d5af3cb6d1c0d4e72429a1",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "10": 544285,
+    "7": 307659,
+    "2": 71157,
+    "6": 75308,
+    "8": 861007,
+    "5": 78533,
+    "3": 78689,
+    "1": 77422,
+    "12": 0,
+    "4": 61407,
+    "9": 0,
+    "11": 0
+   }
+  },
+  {
+   "capture_id": 30844,
+   "taken_at": "2026-11-11T10:00:53.623563+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 2.819,
+   "decode_s": 0.483,
+   "geometry_s": 0.007,
+   "mask_s": 1.507,
+   "cells_s": 0.822,
+   "mask_px": 2183178,
+   "plant_mm2": 88571.0,
+   "mask_sha256": "4156e039f91d8a73bf8ecd553dbbf0f1ad96637e92ecaa125221fbdcd12c47ae",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "10": 543694,
+    "7": 307236,
+    "2": 77136,
+    "6": 76129,
+    "8": 860775,
+    "5": 84227,
+    "3": 84887,
+    "12": 0,
+    "1": 80696,
+    "4": 68275,
+    "9": 0,
+    "11": 0
+   }
+  }
+ ],
+ "median_s": 2.82,
+ "min_s": 2.79,
+ "max_s": 2.85,
+ "median_s_per_cell": 0.0124,
+ "step_median_s": {
+  "decode_s": 0.497,
+  "geometry_s": 0.007,
+  "mask_s": 1.488,
+  "cells_s": 0.823
+ },
+ "peak_rss_mib": 1055.0
+}

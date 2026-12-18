@@ -1,0 +1,44 @@
+{
+ "frozen": {
+  "edge_w": 8.0,
+  "depth": 16,
+  "thr": 0.2,
+  "min_mm2": 0.5,
+  "forest": {
+   "n_estimators": 100,
+   "min_samples_leaf": 5,
+   "n_jobs": 8,
+   "random_state": 663
+  },
+  "n_samples": 453104,
+  "n_plant": 100642,
+  "fit_seconds": 29.619816541671753,
+  "sources": 49,
+  "commit_before": "e9f248af02a6db97bab1eb852b431fa5af9c1b02",
+  "sklearn": "1.10.0",
+  "peak_rss_mb": 522.84375,
+  "cv": {
+   "edge_w": 8.0,
+   "depth": 16.0,
+   "thr": 0.2,
+   "min_mm2": 0.5,
+   "n": 86.0,
+   "mean_iou": 0.8112602440226836,
+   "median_iou": 0.8528228210251634,
+   "median_abs_r1": 0.09874095084630885,
+   "median_r": 0.9514564074682548,
+   "fp_share": 0.0019037037037037037,
+   "log61_mean_iou": 0.8503492488103223,
+   "log61_med_abs_r1": 0.0857129454335307,
+   "log33train_mean_iou": 0.7382941017524246,
+   "log33train_med_abs_r1": 0.20926973838429808,
+   "fp_bg in cell": NaN,
+   "fp_bg other": NaN,
+   "fp_table": 0.0005789473684210527,
+   "fp_soil": 0.006733333333333333,
+   "fp_mat": 0.0,
+   "fp_plastic": 0.0007333333333333333,
+   "score": 0.8017417255041651
+  }
+ }
+}

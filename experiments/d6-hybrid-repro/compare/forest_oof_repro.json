@@ -1,0 +1,122 @@
+{
+ "plants": 56,
+ "differing": {},
+ "folds": [
+  {
+   "fold": 0,
+   "group": "+C",
+   "held": [
+    "gb17",
+    "gb20",
+    "gb26",
+    "gb30",
+    "gb34",
+    "gb38",
+    "gb45",
+    "gb47",
+    "gb51"
+   ],
+   "n": 767835,
+   "n_plant": 225869,
+   "dropped_sources": []
+  },
+  {
+   "fold": 1,
+   "group": "-C",
+   "held": [
+    "gb18",
+    "gb25",
+    "gb29",
+    "gb33",
+    "gb36",
+    "gb37",
+    "gb40",
+    "gb41",
+    "gb55"
+   ],
+   "n": 753102,
+   "n_plant": 227045,
+   "dropped_sources": [
+    "p18_2096",
+    "p18_3537"
+   ]
+  },
+  {
+   "fold": 2,
+   "group": "Fl43",
+   "held": [
+    "gb03",
+    "gb04",
+    "gb05",
+    "gb09",
+    "gb21",
+    "gb24",
+    "gb32",
+    "gb50",
+    "gb52",
+    "gb54"
+   ],
+   "n": 769458,
+   "n_plant": 227402,
+   "dropped_sources": []
+  },
+  {
+   "fold": 3,
+   "group": "Fl55",
+   "held": [
+    "gb07",
+    "gb10",
+    "gb11",
+    "gb13",
+    "gb14",
+    "gb19",
+    "gb27",
+    "gb39",
+    "gb43",
+    "gb49"
+   ],
+   "n": 769600,
+   "n_plant": 227492,
+   "dropped_sources": []
+  },
+  {
+   "fold": 4,
+   "group": "Gld12",
+   "held": [
+    "gb02",
+    "gb08",
+    "gb16",
+    "gb22",
+    "gb35",
+    "gb42",
+    "gb44",
+    "gb56"
+   ],
+   "n": 759290,
+   "n_plant": 225478,
+   "dropped_sources": [
+    "p18_20821"
+   ]
+  },
+  {
+   "fold": 5,
+   "group": "Ze96",
+   "held": [
+    "gb01",
+    "gb06",
+    "gb12",
+    "gb15",
+    "gb23",
+    "gb28",
+    "gb31",
+    "gb46",
+    "gb48",
+    "gb53"
+   ],
+   "n": 768513,
+   "n_plant": 226552,
+   "dropped_sources": []
+  }
+ ],
+ "seconds": 357
+}

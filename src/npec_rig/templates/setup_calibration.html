@@ -168,9 +168,9 @@
        "Press [Next]."],
       [("Table diagram", "The table seen from above, north at the top as in the camera view. Blue rectangles are the 12 trays, in a north and a south row. The white rectangle on each is a calibration sheet. Yellow squares are the 50 mm corner tags, on the table inside its north and south edges."),
        ("Calibration sheet", "Opens the printable PDF in a new tab.")],
-      "The tags are the ruler. Covering every tray makes sure tags reach all four corners of the photo, so the scale is measured everywhere, not guessed. Sheets are reusable, so full coverage costs nothing.") }}
+      "The tags are the ruler. Covering every tray makes sure tags reach all four corners of the photo, so the scale is measured everywhere, not guessed. Sheets are reusable, so full coverage costs nothing.", guide="the-three-steps") }}
     {{ ui.about_page("about-cal-3", "Step 3: Check squareness and coplanarity",
-      sq_todo + ["Press [Next]."], sq_controls, sq_why) }}
+      sq_todo + ["Press [Next]."], sq_controls, sq_why, guide="when-to-repeat") }}
     {{ ui.about_page("about-cal-4", "Step 4: Run calibration",
       ["Enter the [Calibration tag size] you measured with callipers. Leave it empty only if you have no measurement.",
        "Leave [Make this the current baseline] on, unless this is a comparison run.",
@@ -180,7 +180,7 @@
        ("Make this the current baseline", "On for a normal setup. Turn it off only for a comparison run, so the Health check keeps the baseline it compares against."),
        ("Ready to run", "What the calibration needs: focus locked, all four corner tags seen, tag size measured. Checked about every 1.5 seconds while this step is open."),
        ("Run calibration", "Takes a full-resolution photo, finds the tags and fits the scale. It can take a while.")],
-      "The tag size is the largest single source of error. The old rig's tags were 29.31 mm, not the 30 mm printed on the box, a 4.7% error in area. Measure every printed sheet.") }}
+      "The tag size is the largest single source of error. The old rig's tags were 29.31 mm, not the 30 mm printed on the box, a 4.7% error in area. Measure every printed sheet.", guide="keep-the-corner-tags-uncovered") }}
     {{ ui.about_page("about-cal-5", "Step 5: Read the report",
       ["Read each line of the [Report table].",
        "If coverage is weak somewhere, press [Open diagnostics] to see where, add a sheet there and press [Run again].",
@@ -190,7 +190,7 @@
        ("Run again", "Goes back to step 4. Shown once a calibration has run on this page."),
        ("Open diagnostics", "Opens the diagnostics page for the active calibration: the tag map (which tags read far from normal, and where) and the lens check (whether errors grow toward the frame corners). Its back button returns to this step. The report table is not kept: it shows again after the next run."),
        ("Calibration history", "Every saved calibration, with its plots.")],
-      "A calibration that passes on average can still be weak in one tray slot. The report and the plots show where, before any plant is measured there.") }}
+      "A calibration that passes on average can still be weak in one tray slot. The report and the plots show where, before any plant is measured there.", guide="when-to-repeat") }}
     {{ ui.about_page("about-cal-6", "Step 6: Validate",
       ["Leave the sheets where they are.",
        "Press [Start validation] and follow the Validation page: 3 rounds, moving each sheet to a different tray between rounds.",
@@ -198,7 +198,7 @@
       [("Validation status", "Whether the current calibration has been validated."),
        ("Start validation", "Opens the Validation page."),
        ("Skip for now", "Back to Setup. Areas have no trust band until validation is done.")],
-      "Calibration is checked against the same tags it was fitted to, so it cannot show how accurate an area is in each slot. Validation measures that with the sheets in new places.") }}
+      "Calibration is checked against the same tags it was fitted to, so it cannot show how accurate an area is in each slot. Validation measures that with the sheets in new places.", guide="why-validation-takes-20-minutes-with-the-door-closed") }}
 
   <script>
     // Declared up here so every live poll/stream below can check "is my step the one currently

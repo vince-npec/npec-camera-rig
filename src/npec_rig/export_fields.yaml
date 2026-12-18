@@ -16,6 +16,9 @@ package:
     Photos and measurements of one experiment on the plant growth rig: one top-down camera over
     the growth chamber table, with plant area per tray worked out from each photo. All times are
     UTC; the chamber's local time is UTC+2 in summer time and UTC+1 in winter time.
+    The rig named in README.txt and in the rig column is the rig that made the export: if a
+    rig.db is moved to another Pi, its exports name the new Pi. A tray put back in the wrong
+    chamber is read as that chamber's tray; the rig cannot detect it.
   resources:
     - name: captures
       path: captures.csv
@@ -26,6 +29,12 @@ package:
       schema:
         missingValues: [""]
         fields:
+          - name: rig
+            type: string
+            description: >-
+              The hostname of the rig (the chamber's Pi) that made this export, the same on every
+              line. Tray tag numbers repeat between chambers, so rig plus tray identifies a tray
+              when exports from several chambers are combined.
           - name: file
             type: string
             description: >-
@@ -118,6 +127,12 @@ package:
       schema:
         missingValues: [""]
         fields:
+          - name: rig
+            type: string
+            description: >-
+              The hostname of the rig (the chamber's Pi) that made this export, the same on every
+              line. Tray tag numbers repeat between chambers, so rig plus tray identifies a tray
+              when exports from several chambers are combined.
           - name: tray
             type: integer
             description: The tray's tag number.
@@ -150,6 +165,12 @@ package:
       schema:
         missingValues: [""]
         fields:
+          - name: rig
+            type: string
+            description: >-
+              The hostname of the rig (the chamber's Pi) that made this export, the same on every
+              line. Tray tag numbers repeat between chambers, so rig plus tray identifies a tray
+              when exports from several chambers are combined.
           - name: file
             type: string
             description: The photo, as in captures.csv.
@@ -270,6 +291,12 @@ package:
       schema:
         missingValues: [""]
         fields:
+          - name: rig
+            type: string
+            description: >-
+              The hostname of the rig (the chamber's Pi) that made this export, the same on every
+              line. Tray tag numbers repeat between chambers, so rig plus tray identifies a tray
+              when exports from several chambers are combined.
           - name: file
             type: string
             description: The photo, as in captures.csv.

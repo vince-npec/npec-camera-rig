@@ -73,7 +73,7 @@
 {% set focus_todo = focus_todo + (about_more_todo or []) %}
 {% set focus_controls = focus_controls + (about_more_controls or []) %}
 {{ ui.about_page("about-focus", about_title or "Step 2: Lock focus", focus_todo, focus_controls,
-  "Calibration measures the scene through whatever focus is locked. If the lens moves later, every measurement shifts with it, so check focus again any time the lens may have moved.") }}
+  "Calibration measures the scene through whatever focus is locked. If the lens moves later, every measurement shifts with it, so check focus again any time the lens may have moved.", guide="the-three-steps") }}
 
 <script>
   // Defines initFocusControls only: it does not run until the including page calls it, so it is

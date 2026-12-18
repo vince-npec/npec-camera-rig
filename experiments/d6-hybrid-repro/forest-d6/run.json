@@ -1,0 +1,97 @@
+{
+ "python": "/home/txoof/temp.nobackup/npec-camera-rig/.venv/bin/python",
+ "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+ "load_average": [
+  "0.40",
+  "1.14",
+  "1.04"
+ ],
+ "gpu_compute": "",
+ "jpeg_sha256": "77a65158a10224f153784f06931b360701240b4373d1f449bd93706c135bb982",
+ "calibration_sha256": "3859cc254c7b011b71768cd0952215f9eabca17b8c6cfada081e85b5815962db",
+ "model_sha256": "617fed41a2c7246725fea09ce172e45a69f0ab6d10cc42a87f10a609ee2330cd",
+ "load_s": 0.68,
+ "thr": 0.4,
+ "min_mm2": 0.5,
+ "forest_jobs": 16,
+ "sklearn": "1.10.0",
+ "numpy": "2.5.5",
+ "cv2": "4.10.0",
+ "cv2_threads": 16,
+ "decode_s": 0.494,
+ "rgb_sha256": "e9af1fd715be2d95610f2a341e8982d4f830722e8d56d300c9e05b7d94693817",
+ "rgb_matches_study": true,
+ "trays": [
+  {
+   "tray_id": 6,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04056668369666198,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 1,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04052478460406366,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 7,
+   "tag_detections": 1,
+   "mm2_per_px": 0.040733312826024604,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 2,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04069115227147093,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 5,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04119023839809258,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 21,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04122816997190454,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 4,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04102213194532052,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 3,
+   "tag_detections": 1,
+   "mm2_per_px": 0.040856072049080386,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 19,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04106304128710233,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 10,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04089893001267937,
+   "plant_cells": 19
+  },
+  {
+   "tray_id": 27,
+   "tag_detections": 1,
+   "mm2_per_px": 0.04137844131002521,
+   "plant_cells": 19
+  }
+ ],
+ "warmup_mask_s": 10.53,
+ "mask_s": 10.51,
+ "warmup_equals_timed": true,
+ "mask_px": 1365696,
+ "mask_sha256_packbits": "5c6cd2e9eaf2ea6fad0a9560e63f920fd78c73af19d248db512c6ce2e394e577"
+}

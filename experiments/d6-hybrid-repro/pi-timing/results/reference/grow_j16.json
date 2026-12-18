@@ -1,0 +1,216 @@
+{
+ "method": "grow",
+ "jobs": 16,
+ "photos": [
+  25083,
+  26523,
+  27963,
+  29403,
+  30844
+ ],
+ "python": "/home/txoof/temp.nobackup/npec-camera-rig/.venv/bin/python",
+ "python_version": "3.12.13 (main, Jun 23 2026, 15:18:55) [Clang 22.1.3 ]",
+ "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+ "cpu_count": 16,
+ "cv2_threads": 16,
+ "omp": null,
+ "threadpools": null,
+ "versions": {
+  "numpy": "2.5.3",
+  "cv2": "4.10.0",
+  "sklearn": null,
+  "scipy": null,
+  "PIL": "12.3.0",
+  "joblib": null,
+  "threadpoolctl": null
+ },
+ "bundle": false,
+ "gpu": false,
+ "load_s": 0.0,
+ "warmup": {
+  "capture_id": 25083,
+  "taken_at": "2026-11-07T10:00:53.643622+00:00",
+  "trays": 12,
+  "plant_cells": 228,
+  "total_s": 1.155,
+  "decode_s": 0.3,
+  "geometry_s": 0.003,
+  "mask_s": 0.584,
+  "cells_s": 0.268,
+  "mask_px": 2041725,
+  "plant_mm2": 83292.6
+ },
+ "rows": [
+  {
+   "capture_id": 25083,
+   "taken_at": "2026-11-07T10:00:53.643622+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.074,
+   "decode_s": 0.299,
+   "geometry_s": 0.002,
+   "mask_s": 0.501,
+   "cells_s": 0.272,
+   "mask_px": 2041725,
+   "plant_mm2": 83292.6,
+   "mask_sha256": "1dadf0f8b53c1ee7804c7a1ae90e02283b28ff2ce359df74b6f7506ebb5ea00c",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "4": 47806,
+    "3": 67584,
+    "5": 65324,
+    "12": 0,
+    "1": 62622,
+    "11": 0,
+    "8": 857361,
+    "10": 538751,
+    "7": 288241,
+    "2": 54046,
+    "6": 59817,
+    "9": 0
+   }
+  },
+  {
+   "capture_id": 26523,
+   "taken_at": "2026-11-08T10:00:53.611364+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.136,
+   "decode_s": 0.302,
+   "geometry_s": 0.002,
+   "mask_s": 0.535,
+   "cells_s": 0.297,
+   "mask_px": 2052015,
+   "plant_mm2": 83713.8,
+   "mask_sha256": "9ba4212cfc78fd3e11e5225d698af2f14c56d047bde5696dcd96ed6e4efdc882",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "5": 66893,
+    "1": 65828,
+    "12": 0,
+    "8": 857048,
+    "3": 68760,
+    "11": 0,
+    "4": 50717,
+    "10": 537344,
+    "7": 288093,
+    "6": 62084,
+    "2": 55147,
+    "9": 24
+   }
+  },
+  {
+   "capture_id": 27963,
+   "taken_at": "2026-11-09T10:00:53.617186+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 0.977,
+   "decode_s": 0.296,
+   "geometry_s": 0.002,
+   "mask_s": 0.442,
+   "cells_s": 0.237,
+   "mask_px": 2128888,
+   "plant_mm2": 86347.7,
+   "mask_sha256": "8213ff24c8a24befdd438007920c8f8c6370e1d3dbfcf072a1a17bcd6ca254df",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "1": 65448,
+    "7": 304747,
+    "8": 882509,
+    "6": 63798,
+    "10": 541376,
+    "2": 62486,
+    "11": 0,
+    "4": 61301,
+    "3": 71816,
+    "5": 75355,
+    "12": 0,
+    "9": 0
+   }
+  },
+  {
+   "capture_id": 29403,
+   "taken_at": "2026-11-10T10:00:53.630007+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.01,
+   "decode_s": 0.296,
+   "geometry_s": 0.003,
+   "mask_s": 0.482,
+   "cells_s": 0.23,
+   "mask_px": 2155552,
+   "plant_mm2": 87442.7,
+   "mask_sha256": "58129d0a4ba679c28df413e5fc262f6cc58fcf35f9d5af3cb6d1c0d4e72429a1",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "10": 544285,
+    "7": 307659,
+    "2": 71157,
+    "6": 75308,
+    "8": 861007,
+    "5": 78533,
+    "3": 78689,
+    "1": 77422,
+    "12": 0,
+    "4": 61407,
+    "9": 0,
+    "11": 0
+   }
+  },
+  {
+   "capture_id": 30844,
+   "taken_at": "2026-11-11T10:00:53.623563+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 0.978,
+   "decode_s": 0.298,
+   "geometry_s": 0.002,
+   "mask_s": 0.461,
+   "cells_s": 0.216,
+   "mask_px": 2183178,
+   "plant_mm2": 88571.0,
+   "mask_sha256": "4156e039f91d8a73bf8ecd553dbbf0f1ad96637e92ecaa125221fbdcd12c47ae",
+   "shape": [
+    6944,
+    9152
+   ],
+   "tray_cell_px": {
+    "10": 543694,
+    "7": 307236,
+    "2": 77136,
+    "6": 76129,
+    "8": 860775,
+    "5": 84227,
+    "3": 84887,
+    "12": 0,
+    "1": 80696,
+    "4": 68275,
+    "9": 0,
+    "11": 0
+   }
+  }
+ ],
+ "median_s": 1.01,
+ "min_s": 0.98,
+ "max_s": 1.14,
+ "median_s_per_cell": 0.0044,
+ "step_median_s": {
+  "decode_s": 0.298,
+  "geometry_s": 0.002,
+  "mask_s": 0.482,
+  "cells_s": 0.237
+ },
+ "peak_rss_mib": 1064.5
+}

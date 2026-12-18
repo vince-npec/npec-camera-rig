@@ -1,0 +1,49 @@
+== grow 2026-12-17T12:49:36Z
+NVIDIA GeForce RTX 2060 SUPER, 208 MiB, 0 %
+compute processes: 
+load average: 5.48 4.55 2.48
+CPU(s): 16
+Model name: AMD Ryzen 7 5700X 8-Core Processor
+CPU(s) scaling MHz: 69%
+== margin20 2026-12-17T12:49:43Z
+NVIDIA GeForce RTX 2060 SUPER, 208 MiB, 0 %
+compute processes: 
+load average: 5.13 4.49 2.48
+CPU(s): 16
+Model name: AMD Ryzen 7 5700X 8-Core Processor
+CPU(s) scaling MHz: 61%
+== margin10 2026-12-17T12:49:49Z
+NVIDIA GeForce RTX 2060 SUPER, 208 MiB, 0 %
+compute processes: 
+load average: 4.79 4.43 2.47
+CPU(s): 16
+Model name: AMD Ryzen 7 5700X 8-Core Processor
+CPU(s) scaling MHz: 66%
+== ruleA 2026-12-17T12:49:56Z
+NVIDIA GeForce RTX 2060 SUPER, 208 MiB, 0 %
+compute processes: 
+load average: 4.29 4.34 2.46
+CPU(s): 16
+Model name: AMD Ryzen 7 5700X 8-Core Processor
+CPU(s) scaling MHz: 55%
+== forest 2026-12-17T12:50:04Z
+NVIDIA GeForce RTX 2060 SUPER, 208 MiB, 0 %
+compute processes: 
+load average: 4.03 4.28 2.45
+CPU(s): 16
+Model name: AMD Ryzen 7 5700X 8-Core Processor
+CPU(s) scaling MHz: 59%
+== sam3 2026-12-17T12:51:08Z
+NVIDIA GeForce RTX 2060 SUPER, 208 MiB, 0 %
+compute processes: 
+load average: 4.74 4.51 2.66
+CPU(s): 16
+Model name: AMD Ryzen 7 5700X 8-Core Processor
+CPU(s) scaling MHz: 56%
+== hybrid 2026-12-17T13:07:26Z
+NVIDIA GeForce RTX 2060 SUPER, 208 MiB, 81 %
+compute processes: 
+load average: 1.03 1.16 1.58
+CPU(s): 16
+Model name: AMD Ryzen 7 5700X 8-Core Processor
+CPU(s) scaling MHz: 52%

@@ -1,0 +1,106 @@
+{
+ "method": "grow",
+ "photos": [
+  25083,
+  26523,
+  27963,
+  29403,
+  30844
+ ],
+ "python": "/home/txoof/temp.nobackup/npec-camera-rig/.venv/bin/python",
+ "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+ "cv2_threads": 16,
+ "omp": null,
+ "gpu": false,
+ "load_s": 0.0,
+ "warmup": {
+  "capture_id": 25083,
+  "taken_at": "2026-11-07T10:00:53.643622+00:00",
+  "trays": 12,
+  "plant_cells": 228,
+  "total_s": 1.139,
+  "decode_s": 0.316,
+  "geometry_s": 0.008,
+  "mask_s": 0.558,
+  "cells_s": 0.257,
+  "mask_px": 2041725,
+  "plant_mm2": 83292.6
+ },
+ "rows": [
+  {
+   "capture_id": 25083,
+   "taken_at": "2026-11-07T10:00:53.643622+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.082,
+   "decode_s": 0.301,
+   "geometry_s": 0.002,
+   "mask_s": 0.503,
+   "cells_s": 0.275,
+   "mask_px": 2041725,
+   "plant_mm2": 83292.6
+  },
+  {
+   "capture_id": 26523,
+   "taken_at": "2026-11-08T10:00:53.611364+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.065,
+   "decode_s": 0.306,
+   "geometry_s": 0.006,
+   "mask_s": 0.476,
+   "cells_s": 0.277,
+   "mask_px": 2052015,
+   "plant_mm2": 83713.8
+  },
+  {
+   "capture_id": 27963,
+   "taken_at": "2026-11-09T10:00:53.617186+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.056,
+   "decode_s": 0.305,
+   "geometry_s": 0.006,
+   "mask_s": 0.476,
+   "cells_s": 0.27,
+   "mask_px": 2128888,
+   "plant_mm2": 86347.7
+  },
+  {
+   "capture_id": 29403,
+   "taken_at": "2026-11-10T10:00:53.630007+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.115,
+   "decode_s": 0.305,
+   "geometry_s": 0.006,
+   "mask_s": 0.518,
+   "cells_s": 0.287,
+   "mask_px": 2155552,
+   "plant_mm2": 87442.7
+  },
+  {
+   "capture_id": 30844,
+   "taken_at": "2026-11-11T10:00:53.623563+00:00",
+   "trays": 12,
+   "plant_cells": 228,
+   "total_s": 1.108,
+   "decode_s": 0.31,
+   "geometry_s": 0.006,
+   "mask_s": 0.512,
+   "cells_s": 0.281,
+   "mask_px": 2183178,
+   "plant_mm2": 88571.0
+  }
+ ],
+ "median_s": 1.08,
+ "min_s": 1.06,
+ "max_s": 1.11,
+ "median_s_per_cell": 0.0047,
+ "step_median_s": {
+  "decode_s": 0.305,
+  "geometry_s": 0.006,
+  "mask_s": 0.503,
+  "cells_s": 0.277
+ }
+}

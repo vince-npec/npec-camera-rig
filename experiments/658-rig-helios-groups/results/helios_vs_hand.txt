@@ -1,0 +1,28 @@
+NOT part of the method written before the run. Helios export / hand outline (log 61), 12 Nov, 60 CC plants.
+
+--- Helios export / hand: all plants mean ratio 1.071 ---
++C     mean 1.089 (sd 7.1 log-pts)  vs other 5   +2.0% (  -5.6% to  +10.3%)  p 0.4453  undecided
+-C     mean 1.112 (sd 10.6 log-pts)  vs other 5   +4.6% (  -6.6% to  +17.1%)  p 0.2326  undecided
+Fl43   mean 1.030 (sd 5.9 log-pts)  vs other 5   -4.6% ( -10.8% to   +1.9%)  p 0.0494  undecided
+Fl55   mean 1.063 (sd 9.4 log-pts)  vs other 5   -0.9% ( -10.4% to   +9.6%)  p 0.7792  undecided
+Gld12  mean 1.019 (sd 10.0 log-pts)  vs other 5   -5.8% ( -15.3% to   +4.8%)  p 0.1011  undecided
+Ze96   mean 1.118 (sd 5.0 log-pts)  vs other 5   +5.3% (  -0.7% to  +11.7%)  p 0.0183  undecided
+ANOVA F = 2.24, p = 0.0636; Kruskal-Wallis H = 11.23, p = 0.0471
+
+--- rig before / hand (log 61, mm2): all plants mean ratio 0.742 ---
++C     mean 0.807 (sd 5.8 log-pts)  vs other 5  +10.5% (  +2.3% to  +19.5%)  p 0.0009  disagree
+-C     mean 0.842 (sd 9.3 log-pts)  vs other 5  +16.3% (  +4.7% to  +29.1%)  p 0.0005  disagree
+Fl43   mean 0.640 (sd 11.3 log-pts)  vs other 5  -16.4% ( -26.0% to   -5.5%)  p 0.0005  disagree
+Fl55   mean 0.705 (sd 14.8 log-pts)  vs other 5   -6.0% ( -19.9% to  +10.2%)  p 0.2427  undecided
+Gld12  mean 0.726 (sd 12.0 log-pts)  vs other 5   -2.6% ( -14.6% to  +11.1%)  p 0.5488  undecided
+Ze96   mean 0.753 (sd 12.7 log-pts)  vs other 5   +1.7% ( -11.5% to  +16.8%)  p 0.7192  undecided
+ANOVA F = 7.50, p = 0.0000; Kruskal-Wallis H = 27.96, p = 0.0000
+
+--- rig before / Helios export: all plants mean ratio 0.693 ---
++C     mean 0.741 (sd 6.7 log-pts)  vs other 5   +8.3% (  +0.1% to  +17.2%)  p 0.0076  disagree
+-C     mean 0.757 (sd 11.3 log-pts)  vs other 5  +11.2% (  -1.5% to  +25.6%)  p 0.0177  undecided
+Fl43   mean 0.621 (sd 10.6 log-pts)  vs other 5  -12.3% ( -21.8% to   -1.7%)  p 0.0034  disagree
+Fl55   mean 0.663 (sd 8.8 log-pts)  vs other 5   -5.2% ( -14.0% to   +4.5%)  p 0.1225  undecided
+Gld12  mean 0.712 (sd 8.2 log-pts)  vs other 5   +3.4% (  -5.8% to  +13.4%)  p 0.3034  undecided
+Ze96   mean 0.673 (sd 13.7 log-pts)  vs other 5   -3.4% ( -16.6% to  +11.8%)  p 0.4627  undecided
+ANOVA F = 5.44, p = 0.0004; Kruskal-Wallis H = 19.35, p = 0.0017

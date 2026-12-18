@@ -162,4 +162,7 @@ def set_lens_model(model_id: str | None) -> str | None:
 
         lens.load_model(lens.model_path(model_id))  # LensModelError is a ValueError
     save_setting(LENS_MODEL_SETTING, model_id)
+    from npec_rig import lens
+
+    lens.forget_current_model()
     return lens_model_id()

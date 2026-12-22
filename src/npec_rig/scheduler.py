@@ -9,7 +9,9 @@ restart resumes after the last recorded slot and counts the slots that passed wh
 import bisect
 import logging
 import math
+import sqlite3
 import threading
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 from npec_rig import captures, database, images, settings
@@ -169,17 +171,35 @@ class Scheduler:
             database.schedule_progress(experiment["id"], sched["since"])["last_slot"],
             self._last_unwritten_slot(experiment["id"], sched["since"]),
         )
+        rejected = {}
+        observed = []
         named = captures.scheduled_slots_on_disk(
-            experiment, sched["since"], from_day=_due_at(sched, last_slot).date().isoformat()
+            experiment, sched["since"], from_day=_due_at(sched, last_slot).date().isoformat(),
+            after_slot=last_slot, rejected=rejected, observed=observed,
         )
-        named = {slot: due for slot, due in named.items() if slot > last_slot}
-        if not named:
+        # Never let a bad pair claim the current slot: it can still be photographed.
+        # A valid pair wins even if the clock has fallen behind during reboot (#62).
+        now = datetime.now(UTC)
+        current = _current_slot(sched, now)
+        # Rejected pairs and writes delayed into the next interval also show
+        # that the app ran through the preceding gap. Keep the current slot free.
+        latest_rejected = max((slot for slot in rejected if slot <= current), default=last_slot)
+        latest_write = max((_current_slot(sched, t) for t in observed if t <= now), default=last_slot)
+        through = min(current - 1, max(latest_rejected, latest_write))
+        last_seen = max(through, max(named, default=last_slot))
+        if last_seen <= last_slot:
             return
-        self._unwritten.append((experiment["id"], sched["since"], [
-            (slot, named[slot], None, None) if slot in named
-            else (slot, _due_at(sched, slot).isoformat(), None, MISSED_DB_LOCKED)
-            for slot in range(last_slot + 1, max(named) + 1)
-        ]))
+
+        slots = []
+        for slot in range(last_slot + 1, last_seen + 1):
+            if slot in named:
+                reason = None
+            elif slot in rejected:
+                reason = MISSED_NOT_FOUND if rejected[slot] == "missing" else MISSED_RECORD_UNREADABLE
+            else:
+                reason = MISSED_DB_LOCKED
+            slots.append((slot, _due_at(sched, slot).isoformat(), None, reason))
+        self._unwritten.append((experiment["id"], sched["since"], slots))
         self._settle_due = True  # the photos are linked to these slots next
 
     def _tick(self) -> float:
@@ -303,17 +323,35 @@ class Scheduler:
         unlinked = database.unlinked_slots(experiment["id"])
         if not unlinked:
             return
-        # Every day from the oldest slot's due time to now: a photo may be saved long after its
-        # slot was due, across UTC midnight too (#488).
-        today = datetime.now(UTC).date()
-        day = datetime.fromisoformat(unlinked[0]["due_at"]).date()  # oldest first
-        days = set()
-        while day <= today:
-            days.add(day.isoformat())
-            day += timedelta(days=1)
-        adopted = captures.adopt_unrecorded_photos(experiment, days)
+        # Include every saved day from the oldest due time. A photo can be late
+        # across midnight (#488), and the boot clock can still show yesterday (#62).
+        adopted = captures.adopt_unrecorded_photos(experiment, from_day=unlinked[0]["due_at"][:10])
+        # Settle an explicit rejection by schedule and slot, never by the save
+        # time or today's interval (#488). Leave completed slots untouched.
+        misses = {}
+        for failure in adopted.rejected.values():
+            if failure is None:
+                continue
+            since, slot, kind = failure
+            if (since, slot) in adopted.slots:
+                continue  # another, valid pair for the same slot
+            # A present but damaged attempt takes precedence over a missing one.
+            if kind == "unreadable" or (since, slot) not in misses:
+                misses[since, slot] = MISSED_NOT_FOUND if kind == "missing" else MISSED_RECORD_UNREADABLE
+        if misses:
+            with closing(sqlite3.connect(settings.db_path(), timeout=settings.LOCK_WAIT_S)) as conn, conn:
+                conn.executemany(
+                    "UPDATE scheduled_photo SET missed_reason = ?"
+                    " WHERE experiment_id = ? AND schedule_since = ? AND slot = ?"
+                    " AND capture_id IS NULL AND missed_reason IS NULL",
+                    [(reason, experiment["id"], since, slot) for (since, slot), reason in misses.items()],
+                )
+        # The legacy fallback excludes every path in photo_paths.values(). A
+        # rejected retry must stay excluded even if a good one won its slot.
+        # Slot zero is never scheduled. These keys only reserve paths in memory.
+        rejected = {(path, 0): path for path in adopted.rejected}
         database.link_unlinked_slots(
             experiment["id"], experiment["interval_s"], not_found=MISSED_NOT_FOUND,
-            photo_paths=adopted.slots,
+            photo_paths=rejected | adopted.slots,
             unreadable=adopted.unreadable, unreadable_reason=MISSED_RECORD_UNREADABLE,
         )

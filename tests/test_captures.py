@@ -250,6 +250,262 @@ def two_roots(monkeypatch: pytest.MonkeyPatch, tmp_path):
     _put_photo(stills / "2026-10-14", "120000_000000")
 
 
+@pytest.mark.parametrize("data", [
+    b"\xff", b"[]", b"null", b'{"flags":"x"}', b'{"path":"other","url":"other","key":"other"}',
+])
+def test_bad_metadata_cannot_redirect_a_gallery_entry_or_break_the_page(two_roots, data) -> None:
+    path = photos_root() / "2026-10-15" / "010000_000000.json"
+    path.write_bytes(data)
+    newest = list_recent_captures(limit=1)[0]
+    assert newest["path"] == "rig/2026-10-15/010000_000000"
+    assert "flags" not in newest
+    assert newest["key"] == "2026-10-15T010000_000000"
+    assert newest["url"] == "/photos/2026-10-15/010000_000000.jpg"
+
+
+def test_gallery_skips_an_unreadable_day_and_lists_the_other_days(two_roots, caplog) -> None:
+    day = photos_root() / "2026-10-14"
+    mode = day.stat().st_mode
+    day.chmod(0)
+    try:
+        try:
+            list(day.iterdir())
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("This account can read a directory with mode 000")
+        assert len(list_recent_captures()) == 4
+        assert sum(hour["count"] for hour in captures.capture_hours()) == 4
+        assert str(day) in caplog.text
+    finally:
+        day.chmod(mode)
+
+
+@pytest.mark.parametrize("linked", ["experiment", "stills", "day", "jpeg", "info"])
+def test_gallery_and_lookup_follow_a_moved_file_inside_the_archive(two_roots, linked) -> None:
+    root = captures.experiments_root()
+    owner = root / "2026-10-14_abcd1234"
+    day = owner / "stills" / "2026-10-14"
+    jpeg = day / "120000_000000.jpg"
+    info = jpeg.with_suffix(".json")
+    info.write_text('{"notice":"original"}')
+    source = {"experiment": owner, "stills": owner / "stills", "day": day, "jpeg": jpeg, "info": info}[linked]
+    moved = source.rename(root / ".moved")
+    source.symlink_to(moved, target_is_directory=moved.is_dir())
+    assert captures.photo_file("experiments/2026-10-14_abcd1234/stills/2026-10-14/120000_000000") == jpeg
+    assert list_recent_captures()[1]["notice"] == "original"
+    assert sum(hour["count"] for hour in captures.capture_hours()) == 7
+
+
+def test_gallery_ignores_copies_nonfiles_and_links_outside_the_archive(two_roots, tmp_path) -> None:
+    root = captures.experiments_root()
+    owner = root / "2026-10-14_abcd1234"
+    outside = tmp_path / "outside"
+    _put_photo(outside / "stills" / "2026-10-14", "120000_000000")
+    (root / "alias").symlink_to(outside, target_is_directory=True)
+    (photos_root() / "2026-10-16").symlink_to(owner / "stills" / "2026-10-14", target_is_directory=True)
+    day_dir = photos_root() / "2026-10-15"
+    (day_dir / "120000_000000.jpg").symlink_to(owner / "stills" / "2026-10-14" / "120000_000000.jpg")
+    (day_dir / "010000_000000 2.jpg").write_bytes(b"copy")
+    (day_dir / "250000_000000.jpg").write_bytes(b"impossible time")
+    (day_dir / "._010000_000000.jpg").write_bytes(b"resource fork")
+    (day_dir / "030000_000000.jpg").mkdir()
+    sidecar = tmp_path / "outside.json"
+    sidecar.write_text('{"notice":"hidden"}')
+    (day_dir / "010000_000000.json").symlink_to(sidecar)
+    assert sum(hour["count"] for hour in captures.capture_hours()) == 7
+    recent = list_recent_captures()
+    assert len(recent) == 7
+    assert "notice" not in recent[0]
+    assert captures.photo_file("experiments/alias/stills/2026-10-14/120000_000000") is None
+    assert captures.photo_file("rig/2026-10-16/120000_000000") is None
+    assert captures.photo_file("rig/2026-10-15/120000_000000") is None
+    assert captures.photo_file("rig/2026-10-15/030000_000000") is None
+    assert captures.photo_file("experiments/" + "a" * 256 + "/stills/2026-10-15/010000_000000") is None
+
+
+@pytest.mark.parametrize("damage", [
+    "truncated", "purpose", "folder", "uuid", "slot", "flags", "broken-both", "broken-info", "legacy", "none",
+    "clock", "other-time", "renamed-legacy", "string-slot", "damaged-session",
+])
+def test_gallery_and_lookup_check_the_requested_experiment_pair(monkeypatch, tmp_path, caplog, damage) -> None:
+    from npec_rig import database
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    since = "2026-10-25T12:00:00+00:00"
+    experiment = database.create_experiment(uuid="camera", created_at=since, interval_s=60)
+    database.start_experiment(experiment["id"], now=since, folder="camera")
+    day = captures.experiments_root() / "camera" / "stills" / "2026-10-25"
+    path = "experiments/camera/stills/2026-10-25/120200_000000"
+    _put_photo(day, "120100_000000")
+    _put_photo(day, "120200_000000")
+    jpeg = day / "120200_000000.jpg"
+    record = {
+        "timestamp": "2026-10-25T12:02:00+00:00",
+        "experiment": {"id": experiment["id"], "uuid": "camera", "folder": "camera"},
+        "purpose": "capture", "sensor_metadata": {}, "focus": {"lens_position": None}, "flags": [],
+        "schedule": {"since": since, "due_at": "2026-10-25T12:02:00+00:00", "slot": 2},
+    }
+    if damage in {"truncated", "broken-both"}:
+        jpeg.write_bytes(b"\xff\xd8cut short")
+    elif damage == "purpose":
+        record["purpose"] = "calibration"
+    elif damage in {"folder", "uuid"}:
+        record["experiment"][damage] = "other"
+    elif damage == "slot":
+        record["schedule"]["slot"] = 3
+    elif damage == "string-slot":
+        record["schedule"]["slot"] = "2"
+    elif damage == "clock":
+        record["clock"] = {"synchronized": "false"}
+    elif damage in {"other-time", "renamed-legacy"}:
+        record["timestamp"] = "2026-10-25T12:02:01+00:00"
+        if damage == "renamed-legacy":
+            del record["schedule"]
+    elif damage == "flags":
+        record["flags"] = "x"
+    elif damage in {"legacy", "damaged-session"}:
+        del record["schedule"]  # a pre-#488 experiment photo
+        if damage == "damaged-session":
+            from npec_rig import validation_store
+
+            monkeypatch.setenv("NPEC_RIG_CALIBRATION_DIR", str(tmp_path / "calibration"))
+            sessions = validation_store.validations_root()
+            sessions.mkdir(parents=True, exist_ok=True)
+            record["validation"] = {"session": "20261025T120000000000"}
+            (sessions / "20261025T120000000000.json").write_text("null")
+    text = "{" if damage in {"broken-info", "broken-both"} else json.dumps(record)
+    jpeg.with_suffix(".json").write_text(text)
+
+    # Hour totals describe files on disk. Check the pair only when it is requested.
+    assert captures.capture_hours() == [
+        {"hour": "2026-10-25T12", "count": 2, "first": "experiments/camera/stills/2026-10-25/120100_000000"}
+    ]
+    assert str(jpeg) not in caplog.text
+    if damage in {"none", "legacy", "renamed-legacy", "broken-info", "damaged-session"}:
+        assert captures.photo_file(path) == jpeg
+        assert [p["path"] for p in list_recent_captures(limit=1)] == [path]
+    else:
+        assert captures.photo_file(path) is None
+        assert [p["key"] for p in list_recent_captures(limit=1)] == ["2026-10-25T120100_000000"]
+    assert jpeg.exists() and jpeg.with_suffix(".json").exists()
+
+
+def test_gallery_keeps_an_indexed_photo_when_the_clock_stepped_back_during_capture(monkeypatch, tmp_path) -> None:
+    from npec_rig import database
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    since, due = "2026-10-25T12:00:00+00:00", "2026-10-25T12:02:00+00:00"
+    experiment = database.create_experiment(uuid="camera", created_at=since, interval_s=60)
+    database.start_experiment(experiment["id"], now=since, folder="camera")
+    path = "experiments/camera/stills/2026-10-25/120159_000000"
+    jpeg = tmp_path / (path + ".jpg")
+    _put_photo(jpeg.parent, jpeg.stem)
+    timestamp = "2026-10-25T12:01:59+00:00"
+    record = {
+        "timestamp": timestamp, "flags": [], "sensor_metadata": {}, "focus": {"lens_position": None},
+        "experiment": {"id": experiment["id"], "uuid": "camera", "folder": "camera"}, "purpose": "capture",
+        "schedule": {"since": since, "due_at": due, "slot": 2},
+    }
+    jpeg.with_suffix(".json").write_text(json.dumps(record))
+    assert captures.photo_file(path) is None  # a file alone cannot prove the clock step
+    row = database.record_capture(
+        path=path, taken_at=timestamp, purpose="capture", experiment_id=experiment["id"], calibration=None,
+        validation=None, lens_position=None, focus_locked_at=None, exposure_us=None, analogue_gain=None, flags=[],
+    )
+    database.record_scheduled_photos(experiment["id"], since, [(2, due, row, None)])
+    assert captures.photo_file(path) == jpeg
+    assert [entry["path"] for entry in list_recent_captures()] == [path]
+    database.stop_experiment(experiment["id"], now="2026-10-25T13:00:00+00:00")
+    record["schedule"]["slot"] = 3  # same owner and times, but a different historical slot
+    jpeg.with_suffix(".json").write_text(json.dumps(record))
+    assert captures.photo_file(path) is None
+    record["schedule"]["slot"] = 2
+    jpeg.with_suffix(".json").write_text(json.dumps(record))
+    jpeg.write_bytes(b"cut short")
+    assert captures.photo_file(path) is None
+
+
+@pytest.mark.parametrize("field", ["flags", "sensor_metadata", "focus"])
+def test_a_good_indexed_jpeg_still_opens_when_measurement_fields_break(monkeypatch, tmp_path, field) -> None:
+    from npec_rig import database
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    since = "2026-10-25T12:00:00+00:00"
+    experiment = database.create_experiment(uuid="camera", created_at=since)
+    database.start_experiment(experiment["id"], now=since, folder="camera")
+    _, saved = take_photo("capture")
+    path = saved["path"]
+    jpeg = captures.photo_file(path)
+    info = jpeg.with_suffix(".json")
+    record = json.loads(info.read_text())
+    record["flags"] = ["focus unlocked"]
+    record["clock"] = {"synchronized": False}
+    record[field] = "damaged"
+    info.write_text(json.dumps(record))
+
+    # Crop and timelapse callers have a capture row and just need the intact JPEG.
+    assert captures.photo_file(path) == jpeg
+    item, = list_recent_captures()
+    assert item["path"] == path and item["record"]["experiment_id"] == experiment["id"]
+    if field != "flags":
+        assert field not in item
+    assert item["flags"] == (saved["flags"] if field == "flags" else ["focus unlocked"])
+    assert item["clock"]["synchronized"] is False
+    assert json.loads(info.read_text())[field] == "damaged"
+
+
+def test_gallery_does_not_restore_invalid_flags_from_an_old_database_row(monkeypatch, tmp_path) -> None:
+    from npec_rig import database
+
+    monkeypatch.setenv("NPEC_RIG_EXPERIMENTS_DIR", str(tmp_path / "experiments"))
+    since = "2026-10-25T12:00:00+00:00"
+    experiment = database.create_experiment(uuid="camera", created_at=since)
+    database.start_experiment(experiment["id"], now=since, folder="camera")
+    path = "experiments/camera/stills/2026-10-25/120000_000000"
+    jpeg = tmp_path / (path + ".jpg")
+    _put_photo(jpeg.parent, jpeg.stem)
+    record = {
+        "timestamp": since, "flags": "damaged", "sensor_metadata": {}, "focus": {"lens_position": None},
+        "experiment": {"id": experiment["id"], "folder": "camera"}, "purpose": "capture",
+    }
+    jpeg.with_suffix(".json").write_text(json.dumps(record))
+    database.record_capture(
+        path=path, taken_at=since, purpose="capture", experiment_id=experiment["id"], calibration=None,
+        validation=None, lens_position=None, focus_locked_at=None, exposure_us=None, analogue_gain=None,
+        flags="old bad value", clock_synced=False,
+    )
+    item, = list_recent_captures()
+    assert "flags" not in item
+    assert item["clock"]["synchronized"] is False
+    assert captures.photo_file(path) == jpeg
+
+
+@pytest.mark.parametrize("damage", ["truncated", "folder", "purpose", "none"])
+def test_a_restored_folder_without_its_database_cannot_supply_a_bad_pair(two_roots, damage) -> None:
+    owner = captures.experiments_root() / "2026-10-14_abcd1234"
+    jpeg = owner / "stills" / "2026-10-14" / "120000_000000.jpg"
+    path = "experiments/2026-10-14_abcd1234/stills/2026-10-14/120000_000000"
+    record = {"experiment": {"id": 8, "folder": "2026-10-14_abcd1234"}, "purpose": "capture"}
+    if damage == "truncated":
+        jpeg.write_bytes(b"\xff\xd8cut short")
+    elif damage == "folder":
+        record["experiment"]["folder"] = "elsewhere"
+    elif damage == "purpose":
+        record["purpose"] = "tripwire"
+    jpeg.with_suffix(".json").write_text(json.dumps(record))
+    assert captures.photo_file(path) == (jpeg if damage == "none" else None)
+    assert (path in [p["path"] for p in list_recent_captures()]) == (damage == "none")
+
+
+def test_gallery_can_reach_an_older_photo_behind_a_full_page_of_unusable_pairs(two_roots) -> None:
+    day = captures.experiments_root() / "2026-10-14_abcd1234" / "stills" / "2026-10-14"
+    for i in range(201):
+        (day / f"130000_{i:06d}.jpg").write_bytes(b"cut short")
+    page = list_recent_captures(limit=1, before="2026-10-15T000000_000000")
+    assert [p["key"] for p in page] == ["2026-10-14T120000_000000"]
+
+
 def test_pages_back_in_time_across_rig_and_experiment_photos(two_roots) -> None:
     keys, before = [], None
     # Capped: there are 7 photos, so 3 full pages at most. Without a cap a page that never
@@ -302,6 +558,7 @@ def test_photo_file_finds_rig_and_experiment_photos(two_roots, tmp_path) -> None
     "experiments/../../etc/stills/2026-10-14/090000_000000",
     "rig/2026-10-14/090000_000000.jpg",
     "/var/lib/npec-rig/rig/2026-10-14/090000_000000",
+    "rig/2026-10-14/090000_000000\n",
     "calibration/2026-10-14/090000_000000",
 ])
 def test_photo_file_rejects_anything_not_shaped_like_a_gallery_path(path) -> None:
